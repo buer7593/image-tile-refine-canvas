@@ -65,4 +65,20 @@ describe("split editor", () => {
     expect(host.textContent).toContain("300 × 200 px");
     editor.unmount();
   });
+
+  it("renders the source image below the editable split lines", () => {
+    const host = document.createElement("div");
+    const editor = mountSplitEditor(host, {
+      width: 1200,
+      height: 800,
+      previewUrl: "/preview/source-1"
+    });
+
+    const preview = host.querySelector<HTMLElement>(".split-preview");
+    const image = preview?.querySelector<HTMLImageElement>("img");
+    expect(image?.getAttribute("src")).toBe("/preview/source-1");
+    expect(image?.draggable).toBe(false);
+    expect(preview?.style.aspectRatio).toBe("1200 / 800");
+    editor.unmount();
+  });
 });

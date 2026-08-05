@@ -288,6 +288,8 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
   canvasPane?.addEventListener("drop", (event) => {
     event.preventDefault();
     canvasPane.classList.remove("drag-over");
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("[data-node-id]")) return;
     const file = event.dataTransfer?.files[0];
     if (file) void addSource(file);
   });
