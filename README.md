@@ -41,7 +41,7 @@
 
 ## 在另一台电脑使用
 
-最简单的方式是从私有 GitHub 仓库的 `v0.1.0` Release 下载部署 ZIP，解压后运行 `run.ps1`。
+最简单的方式是从本仓库的 [v0.1.0 Release](https://github.com/buer7593/image-tile-refine-canvas/releases/tag/v0.1.0) 下载部署 ZIP，解压后运行 `run.ps1`。
 
 需要源码时使用：
 
