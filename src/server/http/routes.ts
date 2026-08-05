@@ -20,7 +20,7 @@ import { exportTaskPackage } from "../packages/package-service.js";
 import { safeChild, taskDir } from "../workspace.js";
 import { AiSettingsStore } from "../settings/ai-settings-store.js";
 
-const TOOL_VERSION = "0.1.4";
+const TOOL_VERSION = "0.1.5";
 
 class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) { super(message); }
