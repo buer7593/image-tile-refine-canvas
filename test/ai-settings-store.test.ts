@@ -66,4 +66,25 @@ describe("AI settings store", () => {
     await expect(store.saveProvider("openai", { baseUrl: "https://api.example.com", model: " ", apiKey: "key" })).rejects.toThrow(/AI_MODEL_REQUIRED/);
     await expect(store.saveProvider("openai", { baseUrl: "https://api.example.com", model: "image" })).rejects.toThrow(/AI_API_KEY_REQUIRED/);
   });
+
+  it("uses a complete legacy environment fallback only until the user persists a choice", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "tile-ai-settings-env-"));
+    const path = join(directory, "ai-settings.json");
+    const fallback = { baseUrl: "https://legacy.example.com", model: "legacy-image", apiKey: "legacy-secret" };
+    const store = new AiSettingsStore(path, new MemoryProtector(), fallback);
+
+    expect(await store.publicState()).toMatchObject({
+      activeProvider: "openai",
+      providers: { openai: { configured: true, hasApiKey: true, baseUrl: fallback.baseUrl, model: fallback.model } }
+    });
+    expect(JSON.stringify(await store.publicState())).not.toContain(fallback.apiKey);
+    expect(await store.resolveActiveProvider()).toEqual({ provider: "openai", settings: fallback });
+
+    await store.setActiveProvider(null);
+    expect(await store.publicState()).toMatchObject({ activeProvider: null });
+    expect(await store.resolveActiveProvider()).toBeNull();
+
+    const restored = new AiSettingsStore(path, new MemoryProtector(), fallback);
+    expect(await restored.resolveActiveProvider()).toBeNull();
+  });
 });

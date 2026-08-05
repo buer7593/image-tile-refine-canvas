@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import Busboy from "busboy";
 import type { SplitManifest, SplitSpec } from "../../shared/contracts.js";
+import { isAiProviderId } from "../../shared/ai-settings.js";
 import { normalizeSplitSpec } from "../../shared/validation.js";
 import { OpenAICompatibleProvider } from "../ai/openai-compatible-provider.js";
 import type { ServerConfig } from "../config.js";
@@ -17,6 +18,7 @@ import { JobRunner } from "../jobs/job-runner.js";
 import { importRefinedPackage } from "../packages/import-validator.js";
 import { exportTaskPackage } from "../packages/package-service.js";
 import { safeChild, taskDir } from "../workspace.js";
+import { AiSettingsStore } from "../settings/ai-settings-store.js";
 
 const TOOL_VERSION = "0.1.4";
 
@@ -130,7 +132,11 @@ async function tryServeClient(path: string, request: IncomingMessage, response: 
   return true;
 }
 
-export function createRequestHandler(config: ServerConfig, database: AppDatabase): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
+export function createRequestHandler(
+  config: ServerConfig,
+  database: AppDatabase,
+  settings: AiSettingsStore
+): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   async function buildRunner(batchId: string): Promise<JobRunner> {
     const batch = database.getRefineBatch(batchId);
     if (!batch) throw new ApiError(404, "BATCH_NOT_FOUND", "Refine batch was not found");
@@ -159,10 +165,40 @@ export function createRequestHandler(config: ServerConfig, database: AppDatabase
       const url = new URL(request.url ?? "/", "http://localhost");
       const path = decodeURIComponent(url.pathname);
       if (request.method === "GET" && path === "/api/health") {
-        const ai = config.aiBaseUrl && config.aiApiKey && config.aiModel
-          ? { configured: true, model: config.aiModel }
+        const active = await settings.resolveActiveProvider();
+        const ai = active
+          ? { configured: true, provider: active.provider, model: active.settings.model }
           : { configured: false };
         sendJson(response, 200, { ok: true, service: "image-tile-refine-canvas", version: TOOL_VERSION, ai }); return;
+      }
+
+      if (request.method === "GET" && path === "/api/settings/ai") {
+        sendJson(response, 200, await settings.publicState()); return;
+      }
+
+      const providerSettingsMatch = path.match(/^\/api\/settings\/ai\/providers\/([^/]+)$/);
+      if (providerSettingsMatch && (request.method === "PUT" || request.method === "DELETE")) {
+        const provider = providerSettingsMatch[1];
+        if (!isAiProviderId(provider)) throw new ApiError(404, "AI_PROVIDER_NOT_FOUND", "AI provider was not found");
+        if (request.method === "DELETE") {
+          sendJson(response, 200, await settings.clearProvider(provider)); return;
+        }
+        const body = await readJson(request);
+        const apiKey = body.apiKey;
+        if (apiKey !== undefined && typeof apiKey !== "string") throw new ApiError(400, "AI_API_KEY_INVALID", "API Key must be a string");
+        sendJson(response, 200, await settings.saveProvider(provider, {
+          baseUrl: requiredString(body.baseUrl, "baseUrl"),
+          model: requiredString(body.model, "model"),
+          ...(typeof apiKey === "string" ? { apiKey } : {})
+        }));
+        return;
+      }
+
+      if (request.method === "PUT" && path === "/api/settings/ai/active") {
+        const body = await readJson(request);
+        const provider = body.provider;
+        if (provider !== null && !isAiProviderId(provider)) throw new ApiError(404, "AI_PROVIDER_NOT_FOUND", "AI provider was not found");
+        sendJson(response, 200, await settings.setActiveProvider(provider)); return;
       }
 
       if (request.method === "POST" && path === "/api/sources") {
@@ -350,8 +386,18 @@ export function createRequestHandler(config: ServerConfig, database: AppDatabase
         if (error.details !== undefined) payload.details = error.details;
         sendJson(response, error.status, payload);
       } else {
-        const message = error instanceof Error && /^[A-Z][A-Z0-9_]+:/.test(error.message) ? error.message.split(":", 1)[0]! : "INTERNAL_ERROR";
-        sendJson(response, 500, { code: message, message: "The server could not complete the request" });
+        const match = error instanceof Error ? error.message.match(/^([A-Z][A-Z0-9_]+):\s*(.*)$/) : null;
+        if (match) {
+          const status = match[1] === "AI_PROVIDER_NOT_CONFIGURED" ? 409
+            : ["AI_BASE_URL_INVALID", "AI_MODEL_REQUIRED", "AI_API_KEY_REQUIRED"].includes(match[1]!) ? 400
+              : 500;
+          sendJson(response, status, {
+            code: match[1],
+            message: status < 500 ? match[2] : "The server could not complete the request"
+          });
+          return;
+        }
+        sendJson(response, 500, { code: "INTERNAL_ERROR", message: "The server could not complete the request" });
       }
     }
   };
