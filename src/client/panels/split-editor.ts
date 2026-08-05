@@ -157,6 +157,7 @@ export type MountedSplitEditor = { model: SplitEditorModel; unmount(): void };
 export function mountSplitEditor(host: HTMLElement, options: {
   width: number;
   height: number;
+  previewUrl?: string;
   onChange?: (spec: SplitSpec) => void;
 }): MountedSplitEditor {
   const model = new SplitEditorModel(options);
@@ -185,11 +186,19 @@ export function mountSplitEditor(host: HTMLElement, options: {
   host.replaceChildren(root);
   const preview = root.querySelector<HTMLElement>(".split-preview");
   const sizes = root.querySelector<HTMLElement>(".split-sizes");
+  if (preview) preview.style.aspectRatio = `${Math.max(1, options.width)} / ${Math.max(1, options.height)}`;
   let selectedLine: string | null = null;
 
   const render = () => {
     if (!preview || !sizes) return;
     preview.replaceChildren();
+    if (options.previewUrl) {
+      const image = document.createElement("img");
+      image.src = options.previewUrl;
+      image.alt = "源图片分割预览";
+      image.draggable = false;
+      preview.append(image);
+    }
     for (const line of model.getLines()) {
       const element = document.createElement("button");
       element.type = "button";

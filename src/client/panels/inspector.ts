@@ -11,6 +11,7 @@ export class InspectorPanel {
   private clear() {
     this.splitEditor?.unmount();
     this.splitEditor = null;
+    this.host.classList.remove("open");
     this.host.replaceChildren();
   }
 
@@ -30,16 +31,19 @@ export class InspectorPanel {
     this.clear();
     const width = Number(node.data.width ?? 1);
     const height = Number(node.data.height ?? 1);
+    const previewUrl = typeof node.data.previewUrl === "string" ? node.data.previewUrl : undefined;
     const heading = document.createElement("div");
     heading.className = "panel-heading";
-    heading.innerHTML = `<span>分割设置</span><small>${width} × ${height}</small>`;
+    heading.innerHTML = `<span>分割设置</span><small>${width} × ${height}</small><button type="button" class="inspector-close" aria-label="关闭分割设置">×</button>`;
     const editorHost = document.createElement("div");
     const apply = document.createElement("button");
     apply.type = "button";
     apply.className = "primary wide";
     apply.textContent = "创建分块任务";
+    this.host.classList.add("open");
     this.host.append(heading, editorHost, apply);
-    this.splitEditor = mountSplitEditor(editorHost, { width, height });
+    this.splitEditor = mountSplitEditor(editorHost, previewUrl ? { width, height, previewUrl } : { width, height });
+    heading.querySelector(".inspector-close")?.addEventListener("click", () => this.showNode(node));
     apply.addEventListener("click", () => { if (this.splitEditor) void onApply(this.splitEditor.model.spec); });
   }
 

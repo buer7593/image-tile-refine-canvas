@@ -12,6 +12,7 @@ import { mountImageRefineCanvas } from "../src/client/main.js";
 
 class MemoryApi implements ApiClient {
   readonly refinementRequests: RefineBatchRequest[] = [];
+  uploadCount = 0;
   importedFile: File | null = null;
   validation: ImportValidation = {
     matches: ["r01c01"],
@@ -23,6 +24,7 @@ class MemoryApi implements ApiClient {
 
   async health() { return { ok: true }; }
   async uploadSource(file: File): Promise<SourceRecord> {
+    this.uploadCount += 1;
     return { sourceId: "source-1", fileName: file.name, width: 1200, height: 800, previewUrl: "/preview/source-1" };
   }
   async splitSource(_sourceId: string, spec: SplitSpec) {
@@ -66,6 +68,44 @@ class MemoryApi implements ApiClient {
 }
 
 describe("complete frontend state flow", () => {
+  it("keeps source previews inside the node without re-importing an internal image drag", async () => {
+    const api = new MemoryApi();
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    await app.addSource(new File(["image"], "scene.png", { type: "image/png" }));
+
+    const image = host.querySelector<HTMLImageElement>('[data-node-type="source-image"] .source-preview img');
+    expect(image).not.toBeNull();
+    expect(image?.draggable).toBe(false);
+
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", {
+      value: { files: [new File(["preview"], "preview.png", { type: "image/png" })] }
+    });
+    image?.dispatchEvent(drop);
+    await Promise.resolve();
+
+    expect(api.uploadCount).toBe(1);
+    expect(app.store.getState().nodes.filter((node) => node.type === "source-image")).toHaveLength(1);
+    app.unmount();
+  });
+
+  it("opens a usable split inspector with the full source preview", async () => {
+    const api = new MemoryApi();
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    await app.addSource(new File(["image"], "scene.png", { type: "image/png" }));
+
+    host.querySelector<HTMLButtonElement>('[data-action="edit-split"]')?.click();
+
+    const inspector = host.querySelector<HTMLElement>("[data-inspector]");
+    expect(inspector?.classList.contains("open")).toBe(true);
+    expect(inspector?.textContent).toContain("分割设置");
+    expect(inspector?.textContent).toContain("左右 2 块");
+    expect(inspector?.querySelector<HTMLImageElement>(".split-preview img")?.src).toContain("/preview/source-1");
+    app.unmount();
+  });
+
   it("uploads, splits, keeps tiles collected, imports with manual mapping and unlocks stitch", async () => {
     const api = new MemoryApi();
     const host = document.createElement("div");

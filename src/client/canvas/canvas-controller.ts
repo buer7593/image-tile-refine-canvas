@@ -82,6 +82,9 @@ export function mountCanvasController(host: HTMLElement, options: {
         ? before.selectedNodeIds
         : event.ctrlKey || event.shiftKey ? [...before.selectedNodeIds, nodeId] : [nodeId];
       options.store.select(selected);
+      const dragHandle = (event.target as Element).closest<HTMLElement>(".node-header");
+      if (!dragHandle || dragHandle.closest("[data-node-id]") !== nodeElement) return;
+      event.preventDefault();
       let lastX = startX;
       let lastY = startY;
       const move = (moveEvent: PointerEvent) => {
