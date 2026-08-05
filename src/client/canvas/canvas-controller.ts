@@ -58,7 +58,8 @@ export function mountCanvasController(host: HTMLElement, options: {
 
   listen(surface, "pointerdown", ((event: PointerEvent) => {
     surface.focus();
-    const nodeElement = (event.target as Element).closest<HTMLElement>("[data-node-id]");
+    const target = event.target instanceof Element ? event.target : null;
+    const nodeElement = target?.closest<HTMLElement>("[data-node-id]");
     const isPan = event.button === 1 || spacePressed;
     const startX = event.clientX;
     const startY = event.clientY;
@@ -76,13 +77,14 @@ export function mountCanvasController(host: HTMLElement, options: {
       return;
     }
     if (nodeElement?.dataset.nodeId) {
+      if (target?.closest("button, input, select, textarea, a, label, [contenteditable='true']")) return;
       const nodeId = nodeElement.dataset.nodeId;
       const before = options.store.getState();
       const selected = before.selectedNodeIds.includes(nodeId)
         ? before.selectedNodeIds
         : event.ctrlKey || event.shiftKey ? [...before.selectedNodeIds, nodeId] : [nodeId];
       options.store.select(selected);
-      const dragHandle = (event.target as Element).closest<HTMLElement>(".node-header");
+      const dragHandle = target?.closest<HTMLElement>(".node-header");
       if (!dragHandle || dragHandle.closest("[data-node-id]") !== nodeElement) return;
       event.preventDefault();
       let lastX = startX;

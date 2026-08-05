@@ -106,6 +106,23 @@ describe("complete frontend state flow", () => {
     app.unmount();
   });
 
+  it("keeps node controls mounted between a real pointer down and click", async () => {
+    const api = new MemoryApi();
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    await app.addSource(new File(["image"], "scene.png", { type: "image/png" }));
+
+    const button = host.querySelector<HTMLButtonElement>('[data-action="edit-split"]');
+    expect(button).not.toBeNull();
+    button?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+
+    expect(host.contains(button)).toBe(true);
+    button?.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+    button?.click();
+    expect(host.querySelector("[data-inspector]")?.textContent).toContain("分割设置");
+    app.unmount();
+  });
+
   it("uploads, splits, keeps tiles collected, imports with manual mapping and unlocks stitch", async () => {
     const api = new MemoryApi();
     const host = document.createElement("div");
