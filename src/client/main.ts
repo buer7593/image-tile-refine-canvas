@@ -1,4 +1,5 @@
 import type { SplitManifest, SplitSpec } from "../shared/contracts.js";
+import type { AiProviderId, PublicAiSettings } from "../shared/ai-settings.js";
 import { zipSync } from "fflate";
 import {
   createApiClient,
@@ -35,6 +36,9 @@ type TileSetNodeData = Record<string, unknown> & {
 type ExternalNodeData = Record<string, unknown> & ImportValidation & { taskId: string; packageUrl: string; ready: boolean };
 type AiNodeData = Record<string, unknown> & {
   taskId: string;
+  provider: AiProviderId | null;
+  providerLabel: string;
+  configured: boolean;
   model: string;
   prompt: string;
   wholeImageReference: boolean;
@@ -126,16 +130,27 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
   const inspector = new InspectorPanel(inspectorHost, store);
   const stopInspector = inspector.followSelection();
   const showError = (error: unknown) => taskPanel.setError(presentApiError(error));
+  let aiSettings: PublicAiSettings = {
+    activeProvider: null,
+    providers: {
+      openai: { configured: false, hasApiKey: false, baseUrl: "", model: "" },
+      gemini: { configured: false, hasApiKey: false, baseUrl: "", model: "" }
+    }
+  };
+  const refreshAiSettings = async () => {
+    aiSettings = await api.loadAiSettings();
+    return aiSettings;
+  };
   let aiSettingsPanel: MountedAiSettingsPanel | null = null;
   const openAiSettings = async () => {
     try {
-      const state = await api.loadAiSettings();
+      const state = await refreshAiSettings();
       aiSettingsPanel?.unmount();
       aiSettingsPanel = mountAiSettingsPanel(host, {
         state,
-        save: (provider, input) => api.saveAiProvider(provider, input),
-        clear: (provider) => api.clearAiProvider(provider),
-        setActive: (provider) => api.setActiveAiProvider(provider),
+        save: async (provider, input) => (aiSettings = await api.saveAiProvider(provider, input)),
+        clear: async (provider) => (aiSettings = await api.clearAiProvider(provider)),
+        setActive: async (provider) => (aiSettings = await api.setActiveAiProvider(provider)),
         onError: showError,
         onClose: () => { aiSettingsPanel = null; }
       });
@@ -267,9 +282,22 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
       store.select([existing.id]);
       return existing;
     }
+    const provider = aiSettings.activeProvider;
+    const providerSettings = provider ? aiSettings.providers[provider] : null;
+    const configured = Boolean(provider && providerSettings?.configured);
+    const providerLabel = provider === "gemini" ? "Gemini" : provider === "openai" ? "OpenAI 兼容" : "未配置";
     const node: GraphNode<AiNodeData> = {
       id: id("ai"), type: "ai-refine", x: tiles.x + 390, y: tiles.y - 120,
-      data: { taskId: tiles.data.taskId, ...settings, expectedCalls: tiles.data.tileCount, status: "等待明确确认" }
+      data: {
+        taskId: tiles.data.taskId,
+        ...settings,
+        provider,
+        providerLabel,
+        configured,
+        model: configured && providerSettings ? providerSettings.model : settings.model,
+        expectedCalls: tiles.data.tileCount,
+        status: configured ? "等待明确确认" : "请先配置 AI 接口"
+      }
     };
     store.addNode(node);
     store.connect(tiles.id, "tiles", node.id, "tiles");
@@ -280,11 +308,13 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
 
   const confirmAiRefine = async (nodeId: string) => {
     const node = findNode<AiNodeData>(nodeId, "ai-refine");
+    if (!node.data.configured || !node.data.provider) throw new Error("请先配置 AI 接口");
     try {
       const result = await api.createRefineBatch({
         canvasId,
         idempotencyKey: node.id,
         taskId: node.data.taskId,
+        provider: node.data.provider,
         model: node.data.model,
         prompt: node.data.prompt,
         wholeImageReference: node.data.wholeImageReference,
@@ -316,7 +346,11 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
 
   const toggleAiRefine = (tileSetNodeId: string) => {
     const existing = connectedChildren(tileSetNodeId, "ai-refine") as GraphNode<AiNodeData>[];
-    if (existing.length === 0) return addAiRefine(tileSetNodeId, { model: "平台模型 / 由管理员配置", prompt: "", wholeImageReference: true });
+    if (existing.length === 0) {
+      const active = aiSettings.activeProvider;
+      const model = active ? aiSettings.providers[active].model : "未配置模型";
+      return addAiRefine(tileSetNodeId, { model, prompt: "", wholeImageReference: true });
+    }
     existing.forEach((node) => { if (node.data.batchId) void cancelBatch(node.data.batchId); });
     store.removeNodes(branchNodeIds(existing.map((node) => node.id)));
     setTileToggle(tileSetNodeId, "aiActive", false);
@@ -404,6 +438,7 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
     if (status) status.textContent = "本地服务未连接";
     showError(error);
   });
+  void refreshAiSettings().catch(showError);
   void api.loadCanvas(canvasId).then((document) => { if (document) store.replaceDocument(hydrateTileLinks(document)); }).catch(showError);
 
   return {

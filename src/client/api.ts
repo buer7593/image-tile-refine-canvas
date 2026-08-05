@@ -16,6 +16,7 @@ export type RefineBatchRequest = {
   canvasId?: string;
   idempotencyKey?: string;
   taskId: string;
+  provider: AiProviderId;
   model: string;
   prompt: string;
   wholeImageReference: boolean;
@@ -130,6 +131,7 @@ export function createApiClient(baseUrl = "", fetcher: typeof fetch = fetch): Ap
       const result = await requestJson<{ batch: { batchId: string; created: boolean } }>("/api/refine-batches", json({
         canvasId: body.canvasId ?? "default",
         taskId: body.taskId,
+        provider: body.provider,
         idempotencyKey: body.idempotencyKey ?? `${body.taskId}:${body.model}:${body.prompt}`,
         model: body.model,
         prompt: body.prompt,
