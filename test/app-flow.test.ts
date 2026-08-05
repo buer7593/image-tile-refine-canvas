@@ -9,11 +9,13 @@ import type {
   StitchArtifact
 } from "../src/client/api.js";
 import { mountImageRefineCanvas } from "../src/client/main.js";
+import type { GraphDocument } from "../src/client/state/graph-store.js";
 
 class MemoryApi implements ApiClient {
   readonly refinementRequests: RefineBatchRequest[] = [];
   uploadCount = 0;
   importedFile: File | null = null;
+  canvas: GraphDocument | null = null;
   validation: ImportValidation = {
     matches: ["r01c01"],
     missing: ["r01c02"],
@@ -45,6 +47,7 @@ class MemoryApi implements ApiClient {
       }
     };
   }
+  tileUrl(taskId: string, tileId: string) { return `/api/tasks/${taskId}/tiles/${tileId}`; }
   packageUrl(taskId: string) { return `/api/tasks/${taskId}/package`; }
   async importPackage(_taskId: string, file: File, mapping?: Record<string, string>) {
     this.importedFile = file;
@@ -62,7 +65,7 @@ class MemoryApi implements ApiClient {
   }
   async retryRefineBatch() { return { batchId: "batch-1", status: "queued" }; }
   async cancelRefineBatch() { return { batchId: "batch-1", status: "cancelled" }; }
-  async loadCanvas() { return null; }
+  async loadCanvas() { return this.canvas; }
   async saveCanvas() { return { saved: true }; }
   subscribeJobs() { return () => undefined; }
 }
@@ -120,6 +123,53 @@ describe("complete frontend state flow", () => {
     button?.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
     button?.click();
     expect(host.querySelector("[data-inspector]")?.textContent).toContain("分割设置");
+    app.unmount();
+  });
+
+  it("shows real tile previews and exposes the package export on the tile set", async () => {
+    const api = new MemoryApi();
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    const source = await app.addSource(new File(["image"], "scene.png", { type: "image/png" }));
+
+    await app.splitSource(source.id, {
+      mode: "grid", rows: 1, columns: 2, verticalLines: [0.5], horizontalLines: [], overlap: { unit: "pixels", value: 0 }
+    });
+
+    const previews = [...host.querySelectorAll<HTMLImageElement>('[data-node-type="tile-set"] .tile-grid img')];
+    expect(previews).toHaveLength(2);
+    expect(previews.map((image) => image.getAttribute("src"))).toEqual([
+      "/api/tasks/task-1/tiles/r01c01",
+      "/api/tasks/task-1/tiles/r01c02"
+    ]);
+    expect(previews.every((image) => image.draggable === false)).toBe(true);
+    const exportLink = host.querySelector<HTMLAnchorElement>('[data-node-type="tile-set"] [data-export-tiles]');
+    expect(exportLink?.textContent).toContain("导出分块 ZIP");
+    expect(exportLink?.getAttribute("href")).toBe("/api/tasks/task-1/package");
+    app.unmount();
+  });
+
+  it("hydrates preview and export links when loading a tile set saved by an older version", async () => {
+    const api = new MemoryApi();
+    const split = await api.splitSource("source-1", {
+      mode: "grid", rows: 1, columns: 2, verticalLines: [0.5], horizontalLines: [], overlap: { unit: "pixels", value: 0 }
+    });
+    api.canvas = {
+      schemaVersion: 1,
+      nodes: [{
+        id: "legacy-tiles", type: "tile-set", x: 100, y: 100,
+        data: { taskId: "task-1", manifest: split.manifest, tileCount: 2, completeCount: 2, overlapLabel: "0px 重叠" }
+      }],
+      edges: [],
+      viewport: { x: 0, y: 0, scale: 1 }
+    };
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(host.querySelectorAll('[data-node-type="tile-set"] .tile-grid img')).toHaveLength(2);
+    expect(host.querySelector<HTMLAnchorElement>('[data-export-tiles]')?.getAttribute("href")).toBe("/api/tasks/task-1/package");
     app.unmount();
   });
 

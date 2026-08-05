@@ -18,7 +18,7 @@ import { importRefinedPackage } from "../packages/import-validator.js";
 import { exportTaskPackage } from "../packages/package-service.js";
 import { safeChild, taskDir } from "../workspace.js";
 
-const TOOL_VERSION = "0.1.3";
+const TOOL_VERSION = "0.1.4";
 
 class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) { super(message); }
@@ -206,6 +206,20 @@ export function createRequestHandler(config: ServerConfig, database: AppDatabase
         await writeFile(safeChild(directory, "split-manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
         database.createSplitTask({ taskId, sourceId, manifest, taskDirectory: directory });
         sendJson(response, 201, { task: { taskId, status: "ready" }, manifest }); return;
+      }
+
+      const tileMatch = path.match(/^\/api\/tasks\/([A-Za-z0-9_-]+)\/tiles\/([A-Za-z0-9_-]+)$/);
+      if (request.method === "GET" && tileMatch) {
+        const task = database.getSplitTask(tileMatch[1]!);
+        if (!task) throw new ApiError(404, "TASK_NOT_FOUND", "Split task was not found");
+        const tile = task.manifest.tiles.find((candidate) => candidate.tileId === tileMatch[2]);
+        if (!tile) throw new ApiError(404, "TILE_NOT_FOUND", "Tile was not found");
+        const location = safeChild(task.taskDirectory, `tiles/${tile.fileName}`);
+        let metadata;
+        try { metadata = await stat(location); }
+        catch { throw new ApiError(404, "TILE_FILE_NOT_FOUND", "Tile image file was not found"); }
+        response.writeHead(200, { "content-type": "image/png", "content-length": metadata.size, "content-disposition": `inline; filename="${basename(tile.fileName).replace(/["\r\n]/g, "")}"`, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
+        createReadStream(location).pipe(response); return;
       }
 
       const packageMatch = path.match(/^\/api\/tasks\/([A-Za-z0-9_-]+)\/package$/);

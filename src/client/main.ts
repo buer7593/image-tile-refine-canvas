@@ -15,6 +15,7 @@ import {
   createGraphStore,
   restoreGraphDocument,
   serializeGraphDocument,
+  type GraphDocument,
   type GraphNode,
   type GraphStore
 } from "./state/graph-store.js";
@@ -24,6 +25,8 @@ type SourceNodeData = Record<string, unknown> & SourceRecord;
 type TileSetNodeData = Record<string, unknown> & {
   taskId: string;
   manifest: SplitManifest;
+  packageUrl: string;
+  tilePreviews: Array<{ tileId: string; fileName: string; url: string }>;
   tileCount: number;
   completeCount: number;
   overlapLabel: string;
@@ -72,6 +75,18 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
   let sequence = 0;
   const id = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++sequence}`;
   const importFiles = new Map<string, File>();
+  const tileLinks = (taskId: string, manifest: SplitManifest) => ({
+    packageUrl: api.packageUrl(taskId),
+    tilePreviews: manifest.tiles.map((tile) => ({ tileId: tile.tileId, fileName: tile.fileName, url: api.tileUrl(taskId, tile.tileId) }))
+  });
+  const hydrateTileLinks = (document: GraphDocument): GraphDocument => ({
+    ...document,
+    nodes: document.nodes.map((node) => {
+      if (node.type !== "tile-set" || typeof node.data.taskId !== "string" || !node.data.manifest || typeof node.data.manifest !== "object" || !("tiles" in node.data.manifest) || !Array.isArray(node.data.manifest.tiles)) return node;
+      const manifest = node.data.manifest as SplitManifest;
+      return { ...node, data: { ...node.data, ...tileLinks(node.data.taskId, manifest) } };
+    })
+  });
 
   host.classList.add("image-refine-host");
   host.innerHTML = `
@@ -152,7 +167,15 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
       const overlapLabel = `${spec.overlap.value}${spec.overlap.unit === "percent" ? "%" : "px"} 重叠`;
       const node: GraphNode<TileSetNodeData> = {
         id: id("tiles"), type: "tile-set", x: source.x + 390, y: source.y,
-        data: { taskId: result.task.taskId, manifest: result.manifest, tileCount: result.manifest.tiles.length, completeCount: result.manifest.tiles.length, overlapLabel, status: result.task.status }
+        data: {
+          taskId: result.task.taskId,
+          manifest: result.manifest,
+          ...tileLinks(result.task.taskId, result.manifest),
+          tileCount: result.manifest.tiles.length,
+          completeCount: result.manifest.tiles.length,
+          overlapLabel,
+          status: result.task.status
+        }
       };
       store.addNode(node);
       store.connect(source.id, "image", node.id, "source");
@@ -364,7 +387,7 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
     if (status) status.textContent = "本地服务未连接";
     showError(error);
   });
-  void api.loadCanvas(canvasId).then((document) => { if (document) store.replaceDocument(document); }).catch(showError);
+  void api.loadCanvas(canvasId).then((document) => { if (document) store.replaceDocument(hydrateTileLinks(document)); }).catch(showError);
 
   return {
     store,
