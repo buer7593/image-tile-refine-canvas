@@ -1,4 +1,5 @@
 import type { SplitManifest, SplitSpec } from "../shared/contracts.js";
+import type { AiProviderId, PublicAiSettings, SaveProviderSettings } from "../shared/ai-settings.js";
 import type { GraphDocument } from "./state/graph-store.js";
 
 export type SourceRecord = { sourceId: string; fileName: string; width: number; height: number; previewUrl: string };
@@ -42,7 +43,11 @@ export class ApiError extends Error {
 }
 
 export interface ApiClient {
-  health(): Promise<{ ok: boolean; ai?: { configured: boolean; model?: string } }>;
+  health(): Promise<{ ok: boolean; ai?: { configured: boolean; provider?: AiProviderId; model?: string } }>;
+  loadAiSettings(): Promise<PublicAiSettings>;
+  saveAiProvider(provider: AiProviderId, input: SaveProviderSettings): Promise<PublicAiSettings>;
+  clearAiProvider(provider: AiProviderId): Promise<PublicAiSettings>;
+  setActiveAiProvider(provider: AiProviderId | null): Promise<PublicAiSettings>;
   uploadSource(file: File): Promise<SourceRecord>;
   splitSource(sourceId: string, spec: SplitSpec): Promise<{ task: TaskRecord; manifest: SplitManifest }>;
   tileUrl(taskId: string, tileId: string): string;
@@ -90,6 +95,18 @@ export function createApiClient(baseUrl = "", fetcher: typeof fetch = fetch): Ap
 
   return {
     health: () => requestJson("/api/health"),
+    loadAiSettings: () => requestJson("/api/settings/ai"),
+    saveAiProvider: (provider, body) => requestJson(`/api/settings/ai/providers/${provider}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body)
+    }),
+    clearAiProvider: (provider) => requestJson(`/api/settings/ai/providers/${provider}`, { method: "DELETE" }),
+    setActiveAiProvider: (provider) => requestJson("/api/settings/ai/active", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider })
+    }),
     async uploadSource(file) {
       const body = new FormData();
       body.append("file", file);

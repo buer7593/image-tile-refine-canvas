@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import type { SplitSpec } from "../src/shared/contracts.js";
+import type { AiProviderId, PublicAiSettings, SaveProviderSettings } from "../src/shared/ai-settings.js";
 import type {
   ApiClient,
   ImportValidation,
@@ -13,6 +14,9 @@ import type { GraphDocument } from "../src/client/state/graph-store.js";
 
 class MemoryApi implements ApiClient {
   readonly refinementRequests: RefineBatchRequest[] = [];
+  readonly savedProviders: Array<{ provider: AiProviderId; input: SaveProviderSettings }> = [];
+  readonly clearedProviders: AiProviderId[] = [];
+  readonly activeProviders: Array<AiProviderId | null> = [];
   uploadCount = 0;
   importedFile: File | null = null;
   canvas: GraphDocument | null = null;
@@ -23,8 +27,37 @@ class MemoryApi implements ApiClient {
     unexpected: [],
     requiresManualMapping: true
   };
+  aiSettings: PublicAiSettings = {
+    activeProvider: null,
+    providers: {
+      openai: { configured: false, hasApiKey: false, baseUrl: "", model: "" },
+      gemini: { configured: false, hasApiKey: false, baseUrl: "", model: "" }
+    }
+  };
 
   async health() { return { ok: true }; }
+  async loadAiSettings() { return this.aiSettings; }
+  async saveAiProvider(provider: AiProviderId, input: SaveProviderSettings) {
+    this.savedProviders.push({ provider, input });
+    this.aiSettings = {
+      ...this.aiSettings,
+      providers: { ...this.aiSettings.providers, [provider]: { configured: true, hasApiKey: true, baseUrl: input.baseUrl, model: input.model } }
+    };
+    return this.aiSettings;
+  }
+  async clearAiProvider(provider: AiProviderId) {
+    this.clearedProviders.push(provider);
+    this.aiSettings = {
+      activeProvider: this.aiSettings.activeProvider === provider ? null : this.aiSettings.activeProvider,
+      providers: { ...this.aiSettings.providers, [provider]: { configured: false, hasApiKey: false, baseUrl: "", model: "" } }
+    };
+    return this.aiSettings;
+  }
+  async setActiveAiProvider(provider: AiProviderId | null) {
+    this.activeProviders.push(provider);
+    this.aiSettings = { ...this.aiSettings, activeProvider: provider };
+    return this.aiSettings;
+  }
   async uploadSource(file: File): Promise<SourceRecord> {
     this.uploadCount += 1;
     return { sourceId: "source-1", fileName: file.name, width: 1200, height: 800, previewUrl: "/preview/source-1" };
@@ -71,6 +104,73 @@ class MemoryApi implements ApiClient {
 }
 
 describe("complete frontend state flow", () => {
+  it("opens the AI settings panel and saves provider settings without creating a refine batch", async () => {
+    const api = new MemoryApi();
+    api.aiSettings = {
+      activeProvider: "openai",
+      providers: {
+        openai: { configured: true, hasApiKey: true, baseUrl: "https://openai.example.com", model: "image-1" },
+        gemini: { configured: false, hasApiKey: false, baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash-image" }
+      }
+    };
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+
+    host.querySelector<HTMLButtonElement>('[data-action="ai-settings"]')?.click();
+    await Promise.resolve(); await Promise.resolve();
+    expect(host.textContent).toContain("OpenAI 兼容");
+    expect(host.textContent).toContain("Gemini");
+    expect(host.textContent).not.toContain("stored-secret");
+    const key = host.querySelector<HTMLInputElement>('[name="gemini-api-key"]');
+    expect(key?.type).toBe("password");
+    expect(key?.value).toBe("");
+    const baseUrl = host.querySelector<HTMLInputElement>('[name="gemini-base-url"]');
+    const model = host.querySelector<HTMLInputElement>('[name="gemini-model"]');
+    if (!key || !baseUrl || !model) throw new Error("Gemini form is missing");
+    key.value = "stored-secret";
+    baseUrl.value = "https://gemini-proxy.example.com";
+    model.value = "gemini-image";
+    host.querySelector<HTMLButtonElement>('[data-save-provider="gemini"]')?.click();
+    await Promise.resolve(); await Promise.resolve();
+
+    expect(api.savedProviders).toEqual([{ provider: "gemini", input: { baseUrl: "https://gemini-proxy.example.com", model: "gemini-image", apiKey: "stored-secret" } }]);
+    expect(api.refinementRequests).toHaveLength(0);
+    expect(host.textContent).toContain("已安全保存");
+    expect(key.value).toBe("");
+
+    host.querySelector<HTMLButtonElement>('[data-activate-provider="gemini"]')?.click();
+    await Promise.resolve(); await Promise.resolve();
+    host.querySelector<HTMLButtonElement>('[data-action="disable-ai"]')?.click();
+    await Promise.resolve(); await Promise.resolve();
+    expect(api.activeProviders).toEqual(["gemini", null]);
+
+    const close = host.querySelector<HTMLButtonElement>('[data-action="close-ai-settings"]');
+    const currentKey = host.querySelector<HTMLInputElement>('[name="gemini-api-key"]');
+    if (!currentKey) throw new Error("Gemini key input is missing");
+    currentKey.value = "clear-on-close";
+    close?.click();
+    expect(currentKey.value).toBe("");
+    expect(host.querySelector("[data-ai-settings-panel]")).toBeNull();
+    app.unmount();
+  });
+
+  it("requires a second click before clearing an AI provider", async () => {
+    const api = new MemoryApi();
+    api.aiSettings.providers.openai = { configured: true, hasApiKey: true, baseUrl: "https://api.example.com", model: "image" };
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    host.querySelector<HTMLButtonElement>('[data-action="ai-settings"]')?.click();
+    await Promise.resolve(); await Promise.resolve();
+    const clear = host.querySelector<HTMLButtonElement>('[data-clear-provider="openai"]');
+    clear?.click();
+    expect(api.clearedProviders).toHaveLength(0);
+    expect(clear?.textContent).toContain("再次点击确认清除");
+    clear?.click();
+    await Promise.resolve(); await Promise.resolve();
+    expect(api.clearedProviders).toEqual(["openai"]);
+    app.unmount();
+  });
+
   it("keeps source previews inside the node without re-importing an internal image drag", async () => {
     const api = new MemoryApi();
     const host = document.createElement("div");
