@@ -1,6 +1,6 @@
 {
   "name": "image-tile-refine-canvas",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "description": "支持独立运行和网页集成的图像分块细化画布。",

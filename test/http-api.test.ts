@@ -170,7 +170,7 @@ describe("HTTP API", () => {
     running.push(app);
     const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
     const base = `http://127.0.0.1:${address.port}`;
-    expect(await (await fetch(`${base}/api/health`)).json()).toMatchObject({ ok: true, version: "0.1.4" });
+    expect(await (await fetch(`${base}/api/health`)).json()).toMatchObject({ ok: true, version: "0.1.5" });
     expect(await (await fetch(base)).text()).toContain("图片分块 AI 细化自由画布");
 
     const png = await sharp({ create: { width: 5, height: 4, channels: 4, background: "#44aa66" } }).png().toBuffer();
