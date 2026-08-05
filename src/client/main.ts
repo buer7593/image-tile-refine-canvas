@@ -110,6 +110,30 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
   const inspector = new InspectorPanel(inspectorHost, store);
   const stopInspector = inspector.followSelection();
   const showError = (error: unknown) => taskPanel.setError(presentApiError(error));
+  const connectedChildren = (nodeId: string, type: GraphNode["type"]): GraphNode[] => {
+    const state = store.getState();
+    const childIds = new Set(state.edges.filter((edge) => edge.from.nodeId === nodeId).map((edge) => edge.to.nodeId));
+    return state.nodes.filter((node) => childIds.has(node.id) && node.type === type);
+  };
+  const branchNodeIds = (rootIds: string[]): string[] => {
+    const edges = store.getState().edges;
+    const found = new Set(rootIds);
+    const pending = [...rootIds];
+    while (pending.length > 0) {
+      const current = pending.shift();
+      if (!current) continue;
+      for (const edge of edges) {
+        if (edge.from.nodeId !== current || found.has(edge.to.nodeId)) continue;
+        found.add(edge.to.nodeId);
+        pending.push(edge.to.nodeId);
+      }
+    }
+    return [...found];
+  };
+  const setTileToggle = (tileSetNodeId: string, key: "aiActive" | "externalActive", active: boolean) => {
+    const tiles = findNode<TileSetNodeData>(tileSetNodeId, "tile-set");
+    store.updateNode(tileSetNodeId, { data: { ...tiles.data, [key]: active } });
+  };
 
   const addSource = async (file: File) => {
     try {
@@ -139,12 +163,19 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
 
   const addExternalRoundtrip = (tileSetNodeId: string) => {
     const tiles = findNode<TileSetNodeData>(tileSetNodeId, "tile-set");
+    const existing = connectedChildren(tileSetNodeId, "external-roundtrip")[0] as GraphNode<ExternalNodeData> | undefined;
+    if (existing) {
+      setTileToggle(tileSetNodeId, "externalActive", true);
+      store.select([existing.id]);
+      return existing;
+    }
     const node: GraphNode<ExternalNodeData> = {
       id: id("external"), type: "external-roundtrip", x: tiles.x + 390, y: tiles.y + 80,
       data: { taskId: tiles.data.taskId, packageUrl: api.packageUrl(tiles.data.taskId), matches: [], missing: tiles.data.manifest.tiles.map((tile) => tile.tileId), duplicates: [], unexpected: [], requiresManualMapping: true, ready: false }
     };
     store.addNode(node);
     store.connect(tiles.id, "tiles", node.id, "tiles");
+    setTileToggle(tileSetNodeId, "externalActive", true);
     store.select([node.id]);
     return node;
   };
@@ -191,12 +222,19 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
 
   const addAiRefine = (tileSetNodeId: string, settings: { model: string; prompt: string; wholeImageReference: boolean }) => {
     const tiles = findNode<TileSetNodeData>(tileSetNodeId, "tile-set");
+    const existing = connectedChildren(tileSetNodeId, "ai-refine")[0] as GraphNode<AiNodeData> | undefined;
+    if (existing) {
+      setTileToggle(tileSetNodeId, "aiActive", true);
+      store.select([existing.id]);
+      return existing;
+    }
     const node: GraphNode<AiNodeData> = {
       id: id("ai"), type: "ai-refine", x: tiles.x + 390, y: tiles.y - 120,
       data: { taskId: tiles.data.taskId, ...settings, expectedCalls: tiles.data.tileCount, status: "等待明确确认" }
     };
     store.addNode(node);
     store.connect(tiles.id, "tiles", node.id, "tiles");
+    setTileToggle(tileSetNodeId, "aiActive", true);
     store.select([node.id]);
     return node;
   };
@@ -227,6 +265,26 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
     catch (error) { showError(error); }
   }
 
+  const toggleExternalRoundtrip = (tileSetNodeId: string) => {
+    const existing = connectedChildren(tileSetNodeId, "external-roundtrip") as GraphNode<ExternalNodeData>[];
+    if (existing.length === 0) return addExternalRoundtrip(tileSetNodeId);
+    existing.forEach((node) => importFiles.delete(node.id));
+    store.removeNodes(branchNodeIds(existing.map((node) => node.id)));
+    setTileToggle(tileSetNodeId, "externalActive", false);
+    store.select([tileSetNodeId]);
+    return null;
+  };
+
+  const toggleAiRefine = (tileSetNodeId: string) => {
+    const existing = connectedChildren(tileSetNodeId, "ai-refine") as GraphNode<AiNodeData>[];
+    if (existing.length === 0) return addAiRefine(tileSetNodeId, { model: "平台模型 / 由管理员配置", prompt: "", wholeImageReference: true });
+    existing.forEach((node) => { if (node.data.batchId) void cancelBatch(node.data.batchId); });
+    store.removeNodes(branchNodeIds(existing.map((node) => node.id)));
+    setTileToggle(tileSetNodeId, "aiActive", false);
+    store.select([tileSetNodeId]);
+    return null;
+  };
+
   const save = async () => {
     const document = restoreGraphDocument(serializeGraphDocument(store.getState()));
     try {
@@ -241,8 +299,8 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
       if (action === "edit-split") {
         const source = findNode<SourceNodeData>(nodeId, "source-image");
         inspector.showSplit(source, async (spec) => { await splitSource(nodeId, spec); });
-      } else if (action === "add-ai") addAiRefine(nodeId, { model: "平台模型 / 由管理员配置", prompt: "", wholeImageReference: true });
-      else if (action === "add-external") addExternalRoundtrip(nodeId);
+      } else if (action === "add-ai") toggleAiRefine(nodeId);
+      else if (action === "add-external") toggleExternalRoundtrip(nodeId);
       else if (action === "import-roundtrip" && payload && typeof payload === "object" && "file" in payload && payload.file instanceof File) void importRoundtrip(nodeId, payload.file);
       else if (action === "import-roundtrip" && payload && typeof payload === "object" && "files" in payload && Array.isArray(payload.files)) {
         void importRoundtripFiles(nodeId, payload.files.filter((file): file is File => file instanceof File)).catch(showError);
