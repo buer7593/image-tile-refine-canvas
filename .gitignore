@@ -7,6 +7,7 @@ release/*.zip
 release/staging/
 coverage/
 .smoke-runtime/
+.worktrees/
 *.log
 *.db
 *.db-shm
