@@ -18,6 +18,8 @@ import { importRefinedPackage } from "../packages/import-validator.js";
 import { exportTaskPackage } from "../packages/package-service.js";
 import { safeChild, taskDir } from "../workspace.js";
 
+const TOOL_VERSION = "0.1.1";
+
 class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) { super(message); }
 }
@@ -160,7 +162,7 @@ export function createRequestHandler(config: ServerConfig, database: AppDatabase
         const ai = config.aiBaseUrl && config.aiApiKey && config.aiModel
           ? { configured: true, model: config.aiModel }
           : { configured: false };
-        sendJson(response, 200, { ok: true, service: "image-tile-refine-canvas", version: "0.1.0", ai }); return;
+        sendJson(response, 200, { ok: true, service: "image-tile-refine-canvas", version: TOOL_VERSION, ai }); return;
       }
 
       if (request.method === "POST" && path === "/api/sources") {
@@ -194,7 +196,7 @@ export function createRequestHandler(config: ServerConfig, database: AppDatabase
         const manifest: SplitManifest = {
           schemaVersion: 1, taskId,
           source: { fileName: source.fileName as string, sha256: source.sha256 as string, width: source.width as number, height: source.height as number, colorSpace: source.colorSpace as string },
-          split: spec, tiles, expectedScale: "auto", createdAt: new Date().toISOString(), toolVersion: "0.1.0"
+          split: spec, tiles, expectedScale: "auto", createdAt: new Date().toISOString(), toolVersion: TOOL_VERSION
         };
         const referencePath = safeChild(directory, "00_整图参考.png");
         await copyFile(source.flattenedPath as string, referencePath);
