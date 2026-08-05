@@ -20,7 +20,7 @@ describe("HTTP API", () => {
     running.push(app);
     const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
     const base = `http://127.0.0.1:${address.port}`;
-    expect(await (await fetch(`${base}/api/health`)).json()).toMatchObject({ ok: true, version: "0.1.3" });
+    expect(await (await fetch(`${base}/api/health`)).json()).toMatchObject({ ok: true, version: "0.1.4" });
     expect(await (await fetch(base)).text()).toContain("图片分块 AI 细化自由画布");
 
     const png = await sharp({ create: { width: 5, height: 4, channels: 4, background: "#44aa66" } }).png().toBuffer();
@@ -33,8 +33,14 @@ describe("HTTP API", () => {
 
     const splitResponse = await fetch(`${base}/api/splits`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceId: sourceBody.source.sourceId, spec: { mode: "grid", rows: 1, columns: 2, verticalLines: [], horizontalLines: [], overlap: { unit: "pixels", value: 0 } } }) });
     expect(splitResponse.status).toBe(201);
-    const splitBody = await splitResponse.json() as { task: { taskId: string }; manifest: { tiles: unknown[] } };
+    const splitBody = await splitResponse.json() as { task: { taskId: string }; manifest: { tiles: Array<{ tileId: string }> } };
     expect(splitBody.manifest.tiles).toHaveLength(2);
+
+    const tileResponse = await fetch(`${base}/api/tasks/${splitBody.task.taskId}/tiles/${splitBody.manifest.tiles[0]!.tileId}`);
+    expect(tileResponse.status).toBe(200);
+    expect(tileResponse.headers.get("content-type")).toContain("image/png");
+    expect((await tileResponse.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    expect((await fetch(`${base}/api/tasks/${splitBody.task.taskId}/tiles/not-a-tile`)).status).toBe(404);
 
     const packageResponse = await fetch(`${base}/api/tasks/${splitBody.task.taskId}/package`);
     expect(packageResponse.headers.get("content-type")).toContain("application/zip");

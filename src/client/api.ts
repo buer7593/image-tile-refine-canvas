@@ -45,6 +45,7 @@ export interface ApiClient {
   health(): Promise<{ ok: boolean; ai?: { configured: boolean; model?: string } }>;
   uploadSource(file: File): Promise<SourceRecord>;
   splitSource(sourceId: string, spec: SplitSpec): Promise<{ task: TaskRecord; manifest: SplitManifest }>;
+  tileUrl(taskId: string, tileId: string): string;
   packageUrl(taskId: string): string;
   importPackage(taskId: string, file: File, mapping?: Record<string, string>): Promise<{ validation: ImportValidation }>;
   stitch(taskId: string, mode: "hard" | "feather", format: "png" | "jpeg" | "webp" | "tiff"): Promise<StitchArtifact>;
@@ -96,6 +97,7 @@ export function createApiClient(baseUrl = "", fetcher: typeof fetch = fetch): Ap
       return result.source;
     },
     splitSource: (sourceId, spec) => requestJson("/api/splits", json({ sourceId, spec })),
+    tileUrl: (taskId, tileId) => endpoint(`/api/tasks/${encodeURIComponent(taskId)}/tiles/${encodeURIComponent(tileId)}`),
     packageUrl: (taskId) => endpoint(`/api/tasks/${encodeURIComponent(taskId)}/package`),
     async importPackage(taskId, file, mapping) {
       const body = new FormData();

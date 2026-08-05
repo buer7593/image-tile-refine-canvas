@@ -1,6 +1,6 @@
 {
   "name": "image-tile-refine-canvas",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "可独立运行、可嵌入绘猫猫主站的图片分块 AI 细化自由画布。",

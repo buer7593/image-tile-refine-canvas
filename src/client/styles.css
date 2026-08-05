@@ -111,8 +111,11 @@ button.wide { width: calc(100% - 28px); margin: 14px; }
 .source-preview img { pointer-events: none; }
 .node-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .node-actions button, .node-actions .button-link { flex: 1; font-size: 10px; padding: 6px; }
-.tile-grid { display: grid; grid-template-columns: repeat(var(--tile-columns), 1fr); gap: 3px; height: 88px; }
-.tile-grid span { display: grid; place-items: center; min-width: 0; border: 1px solid #2d5571; background: #102a43; color: #75b8ff; font-size: 9px; border-radius: 3px; }
+.tile-grid { display: grid; grid-template-columns: repeat(var(--tile-columns), minmax(0, 1fr)); grid-auto-rows: minmax(64px, 92px); gap: 4px; max-height: 196px; overflow: auto; }
+.tile-thumb { position: relative; min-width: 0; min-height: 0; margin: 0; overflow: hidden; border: 1px solid #2d5571; border-radius: 4px; background: #091725; }
+.tile-thumb img { width: 100%; height: 100%; display: block; object-fit: contain; pointer-events: none; }
+.tile-thumb figcaption { position: absolute; right: 3px; bottom: 3px; max-width: calc(100% - 6px); overflow: hidden; padding: 2px 4px; border-radius: 3px; background: #06111dcc; color: #9fd0ff; font-size: 8px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.tile-export { flex-basis: 100%; border-color: #3f927f; color: #87ecd2; text-align: center; }
 .completion { height: 4px; border-radius: 2px; background: #07121d; overflow: hidden; }
 .completion span { display: block; height: 100%; background: #65e1c2; }
 .eyebrow { margin: 0; color: #ff8f7e; font-size: 9px; letter-spacing: .14em; }
