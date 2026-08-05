@@ -28,9 +28,9 @@ class MemoryApi implements ApiClient {
     requiresManualMapping: true
   };
   aiSettings: PublicAiSettings = {
-    activeProvider: null,
+    activeProvider: "openai",
     providers: {
-      openai: { configured: false, hasApiKey: false, baseUrl: "", model: "" },
+      openai: { configured: true, hasApiKey: true, baseUrl: "https://api.example.com", model: "平台模型 / Flux Detail" },
       gemini: { configured: false, hasApiKey: false, baseUrl: "", model: "" }
     }
   };
@@ -311,6 +311,62 @@ describe("complete frontend state flow", () => {
     app.unmount();
   });
 
+  it("snapshots the configured Gemini provider and model onto a new AI node", async () => {
+    const api = new MemoryApi();
+    api.aiSettings = {
+      activeProvider: "gemini",
+      providers: {
+        openai: { configured: false, hasApiKey: false, baseUrl: "", model: "" },
+        gemini: { configured: true, hasApiKey: true, baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash-image" }
+      }
+    };
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    await Promise.resolve(); await Promise.resolve();
+    const source = await app.addSource(new File(["image"], "scene.png"));
+    await app.splitSource(source.id, {
+      mode: "grid", rows: 1, columns: 2, verticalLines: [0.5], horizontalLines: [], overlap: { unit: "pixels", value: 0 }
+    });
+    host.querySelector<HTMLButtonElement>('[data-action="add-ai"]')?.click();
+
+    const node = host.querySelector<HTMLElement>('[data-node-type="ai-refine"]');
+    expect(node?.textContent).toContain("Gemini");
+    expect(node?.textContent).toContain("gemini-2.5-flash-image");
+    expect(node?.querySelector<HTMLButtonElement>('[data-action="confirm"]')?.disabled).toBe(false);
+    node?.querySelector<HTMLButtonElement>('[data-action="confirm"]')?.click();
+    await Promise.resolve(); await Promise.resolve();
+    expect(api.refinementRequests[0]).toMatchObject({ provider: "gemini", model: "gemini-2.5-flash-image" });
+    app.unmount();
+  });
+
+  it("keeps an unconfigured AI node explanatory and blocks batch creation", async () => {
+    const api = new MemoryApi();
+    api.aiSettings = {
+      activeProvider: null,
+      providers: {
+        openai: { configured: false, hasApiKey: false, baseUrl: "", model: "" },
+        gemini: { configured: false, hasApiKey: false, baseUrl: "", model: "" }
+      }
+    };
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    await Promise.resolve(); await Promise.resolve();
+    const source = await app.addSource(new File(["image"], "scene.png"));
+    await app.splitSource(source.id, {
+      mode: "grid", rows: 1, columns: 2, verticalLines: [0.5], horizontalLines: [], overlap: { unit: "pixels", value: 0 }
+    });
+    host.querySelector<HTMLButtonElement>('[data-action="add-ai"]')?.click();
+
+    const node = host.querySelector<HTMLElement>('[data-node-type="ai-refine"]');
+    expect(node?.textContent).toContain("请先配置 AI 接口");
+    const confirm = node?.querySelector<HTMLButtonElement>('[data-action="confirm"]');
+    expect(confirm?.disabled).toBe(true);
+    confirm?.click();
+    await Promise.resolve();
+    expect(api.refinementRequests).toHaveLength(0);
+    app.unmount();
+  });
+
   it("uploads, splits, keeps tiles collected, imports with manual mapping and unlocks stitch", async () => {
     const api = new MemoryApi();
     const host = document.createElement("div");
@@ -354,6 +410,7 @@ describe("complete frontend state flow", () => {
       canvasId: "default",
       idempotencyKey: ai.id,
       taskId: "task-1",
+      provider: "openai",
       model: "平台模型 / Flux Detail",
       prompt: "保持整体风格",
       wholeImageReference: true,
