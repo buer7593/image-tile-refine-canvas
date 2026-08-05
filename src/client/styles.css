@@ -181,6 +181,25 @@ button.wide { width: calc(100% - 28px); margin: 14px; }
 .empty-task { color: #5f7988; font-size: 11px; }
 .task-error { align-self: center; margin-right: 14px; }
 
+.ai-settings-overlay { position: absolute; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px; background: #020914cc; backdrop-filter: blur(8px); }
+.ai-settings-dialog { width: min(900px, 100%); max-height: 92%; overflow: auto; border: 1px solid #31546a; border-radius: 14px; background: #0a1929; box-shadow: 0 28px 80px #01070dcc; }
+.ai-settings-dialog > header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 16px 18px; border-bottom: 1px solid #203c4e; background: #0c1d2f; }
+.ai-settings-dialog > header div { display: grid; gap: 4px; }
+.ai-settings-dialog > header small, .ai-provider-heading small, .ai-settings-dialog > footer span { color: #7894a4; font-size: 10px; }
+.ai-settings-dialog > header button { width: 32px; height: 32px; padding: 0; font-size: 20px; }
+.ai-provider-list { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 16px; }
+.ai-provider-card { display: grid; gap: 10px; padding: 14px; border: 1px solid #29485a; border-radius: 11px; background: #0d1f30; }
+.ai-provider-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.ai-provider-heading > div { display: grid; gap: 4px; }
+.ai-provider-card label { display: grid; gap: 5px; color: #91a8b5; font-size: 10px; }
+.ai-provider-card input { width: 100%; border: 1px solid #29485a; border-radius: 7px; background: #081522; color: #dfecec; padding: 8px 9px; }
+.ai-provider-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.ai-provider-actions button { flex: 1; min-width: 96px; }
+.ai-provider-actions .danger { border-color: #743e46; color: #ffadad; }
+.ai-provider-message { min-height: 16px; margin: 0; color: #6fe5c8; font-size: 10px; }
+.status-chip.active { background: #173d36; color: #82e8ca; }
+.ai-settings-dialog > footer { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-top: 1px solid #203c4e; }
+
 @media (max-width: 1180px) {
   .image-refine-app { grid-template-columns: 68px minmax(520px, 1fr) 292px; }
   .graph-node { width: 292px; }
@@ -200,4 +219,6 @@ button.wide { width: calc(100% - 28px); margin: 14px; }
   .inspector.open { transform: translateX(0); pointer-events: auto; }
   .inspector-close { display: inline-grid; place-items: center; }
   .graph-node { width: 292px; }
+  .ai-settings-overlay { padding: 10px; }
+  .ai-provider-list { grid-template-columns: 1fr; }
 }

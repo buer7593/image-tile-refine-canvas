@@ -10,6 +10,7 @@ import {
 } from "./api.js";
 import { mountCanvasController } from "./canvas/canvas-controller.js";
 import { InspectorPanel } from "./panels/inspector.js";
+import { mountAiSettingsPanel, type MountedAiSettingsPanel } from "./panels/ai-settings-panel.js";
 import { TaskPanel } from "./panels/task-panel.js";
 import {
   createGraphStore,
@@ -94,7 +95,7 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
       <header class="topbar">
         <div class="brand-mark"><span>IR</span></div><div class="brand-copy"><strong>图片分块 AI 细化</strong><small>INFINITE CANVAS · LOCAL WORKSPACE</small></div>
         <div class="top-status"><span class="status-light"></span><span data-health>正在连接本地服务</span></div>
-        <div class="top-actions"><button data-action="fit">适应画布</button><button data-action="save" class="primary">保存画布</button></div>
+        <div class="top-actions"><button data-action="ai-settings">AI 接口设置</button><button data-action="fit">适应画布</button><button data-action="save" class="primary">保存画布</button></div>
       </header>
       <aside class="toolbar" aria-label="画布工具">
         <label class="tool-button active" title="导入源图片"><span>＋</span><small>导入</small><input data-source-input type="file" accept="image/png,image/jpeg,image/webp,image/vnd.adobe.photoshop"></label>
@@ -125,6 +126,21 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
   const inspector = new InspectorPanel(inspectorHost, store);
   const stopInspector = inspector.followSelection();
   const showError = (error: unknown) => taskPanel.setError(presentApiError(error));
+  let aiSettingsPanel: MountedAiSettingsPanel | null = null;
+  const openAiSettings = async () => {
+    try {
+      const state = await api.loadAiSettings();
+      aiSettingsPanel?.unmount();
+      aiSettingsPanel = mountAiSettingsPanel(host, {
+        state,
+        save: (provider, input) => api.saveAiProvider(provider, input),
+        clear: (provider) => api.clearAiProvider(provider),
+        setActive: (provider) => api.setActiveAiProvider(provider),
+        onError: showError,
+        onClose: () => { aiSettingsPanel = null; }
+      });
+    } catch (error) { showError(error); }
+  };
   const connectedChildren = (nodeId: string, type: GraphNode["type"]): GraphNode[] => {
     const state = store.getState();
     const childIds = new Set(state.edges.filter((edge) => edge.from.nodeId === nodeId).map((edge) => edge.to.nodeId));
@@ -375,6 +391,7 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
     if (file) void addSource(file);
   });
   host.querySelector('[data-action="save"]')?.addEventListener("click", () => void save());
+  host.querySelector('[data-action="ai-settings"]')?.addEventListener("click", () => void openAiSettings());
   host.querySelector('[data-action="undo"]')?.addEventListener("click", () => store.undo());
   host.querySelector('[data-action="redo"]')?.addEventListener("click", () => store.redo());
   host.querySelector('[data-action="fit"]')?.addEventListener("click", () => store.setViewport({ x: 60, y: 60, scale: 0.85 }, false));
@@ -402,6 +419,7 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
     confirmAiRefine,
     save,
     unmount() {
+      aiSettingsPanel?.unmount();
       stopJobs();
       stopInspector();
       inspector.unmount();
