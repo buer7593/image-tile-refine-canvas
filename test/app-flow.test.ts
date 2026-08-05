@@ -123,6 +123,44 @@ describe("complete frontend state flow", () => {
     app.unmount();
   });
 
+  it("toggles one external roundtrip node instead of stacking duplicates", async () => {
+    const api = new MemoryApi();
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    const source = await app.addSource(new File(["image"], "scene.png"));
+    await app.splitSource(source.id, {
+      mode: "grid", rows: 1, columns: 2, verticalLines: [0.5], horizontalLines: [], overlap: { unit: "pixels", value: 0 }
+    });
+
+    host.querySelector<HTMLButtonElement>('[data-action="add-external"]')?.click();
+    expect(app.store.getState().nodes.filter((node) => node.type === "external-roundtrip")).toHaveLength(1);
+    expect(host.querySelector('[data-action="add-external"]')?.textContent).toBe("取消外部处理");
+
+    host.querySelector<HTMLButtonElement>('[data-action="add-external"]')?.click();
+    expect(app.store.getState().nodes.filter((node) => node.type === "external-roundtrip")).toHaveLength(0);
+    expect(host.querySelector('[data-action="add-external"]')?.textContent).toBe("外部处理");
+    app.unmount();
+  });
+
+  it("toggles one AI node instead of stacking duplicates", async () => {
+    const api = new MemoryApi();
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    const source = await app.addSource(new File(["image"], "scene.png"));
+    await app.splitSource(source.id, {
+      mode: "grid", rows: 1, columns: 2, verticalLines: [0.5], horizontalLines: [], overlap: { unit: "pixels", value: 0 }
+    });
+
+    host.querySelector<HTMLButtonElement>('[data-action="add-ai"]')?.click();
+    expect(app.store.getState().nodes.filter((node) => node.type === "ai-refine")).toHaveLength(1);
+    expect(host.querySelector('[data-action="add-ai"]')?.textContent).toBe("取消平台 AI");
+
+    host.querySelector<HTMLButtonElement>('[data-action="add-ai"]')?.click();
+    expect(app.store.getState().nodes.filter((node) => node.type === "ai-refine")).toHaveLength(0);
+    expect(host.querySelector('[data-action="add-ai"]')?.textContent).toBe("平台 AI");
+    app.unmount();
+  });
+
   it("uploads, splits, keeps tiles collected, imports with manual mapping and unlocks stitch", async () => {
     const api = new MemoryApi();
     const host = document.createElement("div");
