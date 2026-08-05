@@ -18,7 +18,7 @@ import { importRefinedPackage } from "../packages/import-validator.js";
 import { exportTaskPackage } from "../packages/package-service.js";
 import { safeChild, taskDir } from "../workspace.js";
 
-const TOOL_VERSION = "0.1.1";
+const TOOL_VERSION = "0.1.2";
 
 class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) { super(message); }

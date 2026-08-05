@@ -2,7 +2,7 @@
 
 这是一个面向大图 AI 细化流程的本地 Web 工具。它把大图按自动网格或手动水平、垂直分割线切成多个带重叠的小图，允许导出给外部 AI 处理后回导，也可以选择使用管理员配置的 OpenAI 兼容图片接口。回导结果会经过缺块、重复、错块和统一倍率检查，再按原坐标拼成完整大图。
 
-当前版本为 `v0.1.1`。支持独立运行。
+当前版本为 `v0.1.2`。支持独立运行。
 
 ## 当前能力
 
@@ -43,7 +43,7 @@
 
 ## 在另一台电脑使用
 
-最简单的方式是从本仓库的 [v0.1.1 Release](https://github.com/buer7593/image-tile-refine-canvas/releases/tag/v0.1.1) 下载部署 ZIP，解压后运行 `run.ps1`。
+最简单的方式是从本仓库的 [v0.1.2 Release](https://github.com/buer7593/image-tile-refine-canvas/releases/tag/v0.1.2) 下载部署 ZIP，解压后运行 `run.ps1`。
 
 需要源码时使用：
 
