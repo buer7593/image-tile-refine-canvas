@@ -5,9 +5,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import Busboy from "busboy";
 import type { SplitManifest, SplitSpec } from "../../shared/contracts.js";
-import { isAiProviderId } from "../../shared/ai-settings.js";
+import { isAiProviderId, type AiProviderId } from "../../shared/ai-settings.js";
 import { normalizeSplitSpec } from "../../shared/validation.js";
-import { OpenAICompatibleProvider } from "../ai/openai-compatible-provider.js";
+import { createProvider } from "../ai/provider-factory.js";
 import type { ServerConfig } from "../config.js";
 import { AppDatabase } from "../database.js";
 import { writeContactSheet } from "../image/contact-sheet.js";
@@ -142,8 +142,7 @@ export function createRequestHandler(
     if (!batch) throw new ApiError(404, "BATCH_NOT_FOUND", "Refine batch was not found");
     const task = database.getSplitTask(batch.taskId);
     if (!task) throw new ApiError(404, "TASK_NOT_FOUND", "Split task was not found");
-    if (!config.aiBaseUrl || !config.aiApiKey) throw new ApiError(503, "AI_PROVIDER_NOT_CONFIGURED", "AI image provider is not configured");
-    const provider = new OpenAICompatibleProvider({ baseUrl: config.aiBaseUrl, apiKey: config.aiApiKey });
+    const provider = await createProvider(batch.provider, settings);
     return new JobRunner(database, async (item, signal) => {
       const tile = task.manifest.tiles.find((candidate) => candidate.tileId === item.tileId);
       if (!tile) throw new Error("TILE_NOT_FOUND");
@@ -309,12 +308,29 @@ export function createRequestHandler(
       }
 
       if (request.method === "POST" && path === "/api/refine-batches") {
-        if (!config.aiBaseUrl || !config.aiApiKey || !config.aiModel) throw new ApiError(503, "AI_PROVIDER_NOT_CONFIGURED", "AI image provider is not configured");
         const body = await readJson(request);
+        let provider: AiProviderId;
+        if (isAiProviderId(body.provider)) provider = body.provider;
+        else if (body.provider !== undefined) throw new ApiError(404, "AI_PROVIDER_NOT_FOUND", "AI provider was not found");
+        else {
+          const active = await settings.resolveActiveProvider();
+          if (!active) throw new ApiError(503, "AI_PROVIDER_NOT_CONFIGURED", "AI image provider is not configured");
+          provider = active.provider;
+        }
+        if (!await settings.resolveProvider(provider)) throw new ApiError(503, "AI_PROVIDER_NOT_CONFIGURED", "AI image provider is not configured");
         const taskId = safeId(requiredString(body.taskId, "taskId"), "taskId");
         const task = database.getSplitTask(taskId);
         if (!task) throw new ApiError(404, "TASK_NOT_FOUND", "Split task was not found");
-        const created = database.createRefineBatch({ canvasId: requiredString(body.canvasId, "canvasId"), taskId, idempotencyKey: requiredString(body.idempotencyKey, "idempotencyKey"), prompt: requiredString(body.prompt, "prompt"), model: config.aiModel, fullReference: body.fullReference !== false, tileIds: task.manifest.tiles.map((tile) => tile.tileId) });
+        const created = database.createRefineBatch({
+          canvasId: requiredString(body.canvasId, "canvasId"),
+          taskId,
+          idempotencyKey: requiredString(body.idempotencyKey, "idempotencyKey"),
+          provider,
+          prompt: requiredString(body.prompt, "prompt"),
+          model: requiredString(body.model, "model"),
+          fullReference: body.fullReference !== false,
+          tileIds: task.manifest.tiles.map((tile) => tile.tileId)
+        });
         if (created.created) void buildRunner(created.batchId).then((runner) => runner.runBatch(created.batchId)).catch(() => undefined);
         sendJson(response, created.created ? 201 : 200, { batch: { batchId: created.batchId, created: created.created } }); return;
       }

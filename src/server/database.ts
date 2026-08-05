@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import type { SplitManifest } from "../shared/contracts.js";
+import type { AiProviderId } from "../shared/ai-settings.js";
 
 export type RefineItemStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "needs_review";
 export type RefineItemRecord = { itemId: string; batchId: string; tileId: string; status: RefineItemStatus; error?: string; artifactId?: string };
@@ -24,11 +25,16 @@ export class AppDatabase {
       CREATE TABLE IF NOT EXISTS canvases (canvas_id TEXT PRIMARY KEY, document_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT);
       CREATE TABLE IF NOT EXISTS sources (source_id TEXT PRIMARY KEY, file_name TEXT NOT NULL, source_path TEXT NOT NULL, flattened_path TEXT NOT NULL, preview_path TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, format TEXT NOT NULL, color_space TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS split_tasks (task_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, manifest_json TEXT NOT NULL, task_directory TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS refine_batches (batch_id TEXT PRIMARY KEY, canvas_id TEXT NOT NULL, task_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, prompt TEXT NOT NULL, model TEXT NOT NULL, full_reference INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS refine_batches (batch_id TEXT PRIMARY KEY, canvas_id TEXT NOT NULL, task_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, provider TEXT NOT NULL DEFAULT 'openai', prompt TEXT NOT NULL, model TEXT NOT NULL, full_reference INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS refine_items (item_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, tile_id TEXT NOT NULL, status TEXT NOT NULL, error TEXT, artifact_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(batch_id, tile_id));
       CREATE TABLE IF NOT EXISTS artifacts (artifact_id TEXT PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, file_path TEXT NOT NULL, mime_type TEXT NOT NULL, width INTEGER, height INTEGER, created_at TEXT NOT NULL);
       INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, datetime('now'));
     `);
+    const batchColumns = this.database.prepare("PRAGMA table_info(refine_batches)").all() as Array<{ name: string }>;
+    if (!batchColumns.some((column) => column.name === "provider")) {
+      this.database.exec("ALTER TABLE refine_batches ADD COLUMN provider TEXT NOT NULL DEFAULT 'openai'");
+    }
+    this.database.prepare("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, datetime('now'))").run();
   }
 
   close(): void { this.database.close(); }
@@ -75,14 +81,14 @@ export class AppDatabase {
     return row ? { taskId: row.task_id, sourceId: row.source_id, manifest: JSON.parse(row.manifest_json) as SplitManifest, taskDirectory: row.task_directory, status: row.status } : undefined;
   }
 
-  createRefineBatch(input: { batchId?: string; canvasId: string; taskId: string; idempotencyKey: string; prompt: string; model: string; fullReference?: boolean; tileIds: string[] }): { batchId: string; created: boolean } {
+  createRefineBatch(input: { batchId?: string; canvasId: string; taskId: string; idempotencyKey: string; provider: AiProviderId; prompt: string; model: string; fullReference?: boolean; tileIds: string[] }): { batchId: string; created: boolean } {
     const existing = this.database.prepare("SELECT batch_id FROM refine_batches WHERE idempotency_key=?").get(input.idempotencyKey) as { batch_id: string } | undefined;
     if (existing) return { batchId: existing.batch_id, created: false };
     const batchId = input.batchId ?? randomUUID();
     const now = new Date().toISOString();
     this.database.transaction(() => {
-      this.database.prepare("INSERT INTO refine_batches(batch_id,canvas_id,task_id,idempotency_key,prompt,model,full_reference,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-        .run(batchId, input.canvasId, input.taskId, input.idempotencyKey, input.prompt, input.model, input.fullReference === false ? 0 : 1, "queued", now, now);
+      this.database.prepare("INSERT INTO refine_batches(batch_id,canvas_id,task_id,idempotency_key,provider,prompt,model,full_reference,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .run(batchId, input.canvasId, input.taskId, input.idempotencyKey, input.provider, input.prompt, input.model, input.fullReference === false ? 0 : 1, "queued", now, now);
       const insert = this.database.prepare("INSERT INTO refine_items(item_id,batch_id,tile_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?)");
       for (const tileId of [...new Set(input.tileIds)]) insert.run(randomUUID(), batchId, tileId, "queued", now, now);
     })();
@@ -119,9 +125,9 @@ export class AppDatabase {
 
   updateBatchStatus(batchId: string, status: string): void { this.database.prepare("UPDATE refine_batches SET status=?,updated_at=? WHERE batch_id=?").run(status, new Date().toISOString(), batchId); }
 
-  getRefineBatch(batchId: string): { batchId: string; canvasId: string; taskId: string; prompt: string; model: string; fullReference: boolean; status: string } | undefined {
-    const row = this.database.prepare("SELECT batch_id,canvas_id,task_id,prompt,model,full_reference,status FROM refine_batches WHERE batch_id=?").get(batchId) as { batch_id: string; canvas_id: string; task_id: string; prompt: string; model: string; full_reference: number; status: string } | undefined;
-    return row ? { batchId: row.batch_id, canvasId: row.canvas_id, taskId: row.task_id, prompt: row.prompt, model: row.model, fullReference: row.full_reference === 1, status: row.status } : undefined;
+  getRefineBatch(batchId: string): { batchId: string; canvasId: string; taskId: string; provider: AiProviderId; prompt: string; model: string; fullReference: boolean; status: string } | undefined {
+    const row = this.database.prepare("SELECT batch_id,canvas_id,task_id,provider,prompt,model,full_reference,status FROM refine_batches WHERE batch_id=?").get(batchId) as { batch_id: string; canvas_id: string; task_id: string; provider: AiProviderId; prompt: string; model: string; full_reference: number; status: string } | undefined;
+    return row ? { batchId: row.batch_id, canvasId: row.canvas_id, taskId: row.task_id, provider: row.provider, prompt: row.prompt, model: row.model, fullReference: row.full_reference === 1, status: row.status } : undefined;
   }
 
   recoverInterruptedJobs(): number {

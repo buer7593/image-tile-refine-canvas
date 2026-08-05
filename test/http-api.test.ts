@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -14,6 +15,14 @@ class MemoryProtector implements SecretProtector {
 
 const running: Array<{ close: () => Promise<void> }> = [];
 afterEach(async () => Promise.all(running.splice(0).map((item) => item.close())));
+
+async function waitFor(check: () => boolean, timeout = 2000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error("timed out waiting for background job");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 
 describe("HTTP API", () => {
   it("saves, activates and clears AI settings without exposing or testing the API key", async () => {
@@ -89,6 +98,66 @@ describe("HTTP API", () => {
     });
     expect(unknown.status).toBe(404);
     expect(await unknown.json()).toMatchObject({ code: "AI_PROVIDER_NOT_FOUND" });
+  });
+
+  it("keeps a refine batch on its original provider after the default changes", async () => {
+    let geminiRequests = 0;
+    let openaiRequests = 0;
+    const gemini = createServer((_request, response) => {
+      geminiRequests += 1;
+      response.statusCode = 500;
+      response.end("expected simulated failure");
+    });
+    const openai = createServer((_request, response) => {
+      openaiRequests += 1;
+      response.statusCode = 500;
+      response.end("unexpected provider drift");
+    });
+    gemini.listen(0, "127.0.0.1"); openai.listen(0, "127.0.0.1");
+    await Promise.all([once(gemini, "listening"), once(openai, "listening")]);
+    running.push({ close: () => new Promise((resolve) => gemini.close(() => resolve())) });
+    running.push({ close: () => new Promise((resolve) => openai.close(() => resolve())) });
+    const geminiAddress = gemini.address(); const openaiAddress = openai.address();
+    if (!geminiAddress || typeof geminiAddress === "string" || !openaiAddress || typeof openaiAddress === "string") throw new Error("provider mock failed");
+
+    const dataRoot = await mkdtemp(join(tmpdir(), "tile-http-provider-pin-"));
+    const app = createHttpServer({ dataRoot, host: "127.0.0.1", port: 0 }, { secretProtector: new MemoryProtector() });
+    app.server.listen(0, "127.0.0.1"); await once(app.server, "listening"); running.push(app);
+    const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
+    const base = `http://127.0.0.1:${address.port}`;
+
+    for (const [provider, port, model] of [["gemini", geminiAddress.port, "gemini-image"], ["openai", openaiAddress.port, "openai-image"]] as const) {
+      const response = await fetch(`${base}/api/settings/ai/providers/${provider}`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ baseUrl: `http://127.0.0.1:${port}`, model, apiKey: `${provider}-key` })
+      });
+      expect(response.status).toBe(200);
+    }
+    await fetch(`${base}/api/settings/ai/active`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "gemini" }) });
+
+    const png = await sharp({ create: { width: 4, height: 4, channels: 4, background: "#335577" } }).png().toBuffer();
+    const upload = new FormData(); upload.set("file", new Blob([png], { type: "image/png" }), "provider.png");
+    const source = await (await fetch(`${base}/api/sources`, { method: "POST", body: upload })).json() as { source: { sourceId: string } };
+    const split = await (await fetch(`${base}/api/splits`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sourceId: source.source.sourceId, spec: { mode: "grid", rows: 1, columns: 1, verticalLines: [], horizontalLines: [], overlap: { unit: "pixels", value: 0 } } })
+    })).json() as { task: { taskId: string } };
+    const createdResponse = await fetch(`${base}/api/refine-batches`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ canvasId: "canvas", taskId: split.task.taskId, idempotencyKey: "provider-pin", provider: "gemini", model: "gemini-image", prompt: "detail", fullReference: true })
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = await createdResponse.json() as { batch: { batchId: string } };
+    await waitFor(() => app.database.listRefineItems(created.batch.batchId)[0]?.status === "failed");
+    expect(app.database.getRefineBatch(created.batch.batchId)).toMatchObject({ provider: "gemini", model: "gemini-image" });
+
+    await fetch(`${base}/api/settings/ai/active`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "openai" }) });
+    const retried = await fetch(`${base}/api/refine-batches/${created.batch.batchId}/retry`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({})
+    });
+    expect(retried.status).toBe(200);
+    await waitFor(() => geminiRequests === 2);
+    expect(openaiRequests).toBe(0);
   });
 
   it("runs source upload, split, package, import, stitch, artifact and canvas flow", async () => {
