@@ -1,0 +1,36 @@
+{
+  "name": "image-tile-refine-canvas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "可独立运行、可嵌入绘猫猫主站的图片分块 AI 细化自由画布。",
+  "scripts": {
+    "dev": "tsx src/server/http/server.ts",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm run typecheck && npm run build:client && npm run build:server",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke-test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "ag-psd": "^31.0.2",
+    "better-sqlite3": "^13.0.3",
+    "busboy": "^1.6.0",
+    "fflate": "^0.8.3",
+    "sharp": "^0.35.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/busboy": "^1.5.4",
+    "@types/node": "^26.1.2",
+    "happy-dom": "^20.11.1",
+    "tsx": "^4.23.7",
+    "typescript": "^7.0.2",
+    "vite": "^8.2.0",
+    "vitest": "^4.1.10"
+  }
+}

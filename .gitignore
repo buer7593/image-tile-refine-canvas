@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+release/*.zip
+release/staging/
+coverage/
+.smoke-runtime/
+*.log
+*.db
+*.db-shm
+*.db-wal
