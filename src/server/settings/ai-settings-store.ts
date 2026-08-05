@@ -49,9 +49,14 @@ function publicProvider(settings: StoredProviderSettings | undefined) {
 
 export class AiSettingsStore {
   private loaded = false;
+  private persisted = false;
   private settings: StoredAiSettings = emptySettings();
 
-  constructor(private readonly path: string, private readonly protector: SecretProtector) {}
+  constructor(
+    private readonly path: string,
+    private readonly protector: SecretProtector,
+    private readonly environmentFallback?: ResolvedProviderSettings
+  ) {}
 
   private async load(): Promise<void> {
     if (this.loaded) return;
@@ -59,9 +64,11 @@ export class AiSettingsStore {
       const parsed = JSON.parse(await readFile(this.path, "utf8")) as StoredAiSettings;
       if (parsed.schemaVersion !== 1 || !parsed.providers || typeof parsed.providers !== "object") throw new Error("invalid schema");
       this.settings = parsed;
+      this.persisted = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("AI_SETTINGS_INVALID: AI settings file is invalid");
       this.settings = emptySettings();
+      this.persisted = false;
     }
     this.loaded = true;
   }
@@ -71,10 +78,25 @@ export class AiSettingsStore {
     const temporary = `${this.path}.${randomUUID()}.tmp`;
     await writeFile(temporary, `${JSON.stringify(this.settings, null, 2)}\n`, "utf8");
     await rename(temporary, this.path);
+    this.persisted = true;
   }
 
   async publicState(): Promise<PublicAiSettings> {
     await this.load();
+    if (!this.persisted && this.environmentFallback) {
+      return {
+        activeProvider: "openai",
+        providers: {
+          openai: {
+            configured: true,
+            hasApiKey: true,
+            baseUrl: this.environmentFallback.baseUrl,
+            model: this.environmentFallback.model
+          },
+          gemini: publicProvider(undefined)
+        }
+      };
+    }
     return {
       activeProvider: this.settings.activeProvider,
       providers: {
@@ -101,7 +123,10 @@ export class AiSettingsStore {
 
   async setActiveProvider(provider: AiProviderId | null): Promise<PublicAiSettings> {
     await this.load();
-    if (provider && !this.settings.providers[provider]) throw new Error("AI_PROVIDER_NOT_CONFIGURED: Provider is not configured");
+    if (provider && !this.settings.providers[provider]) {
+      if (provider === "openai" && !this.persisted && this.environmentFallback) return this.publicState();
+      throw new Error("AI_PROVIDER_NOT_CONFIGURED: Provider is not configured");
+    }
     this.settings.activeProvider = provider;
     await this.persist();
     return this.publicState();
@@ -118,10 +143,22 @@ export class AiSettingsStore {
   async resolveProvider(provider: AiProviderId): Promise<ResolvedProviderSettings | null> {
     await this.load();
     const settings = this.settings.providers[provider];
-    if (!settings) return null;
+    if (!settings) return provider === "openai" && !this.persisted && this.environmentFallback
+      ? this.environmentFallback
+      : null;
     let apiKey: string;
     try { apiKey = await this.protector.unprotect(settings.encryptedApiKey); }
     catch { throw new Error("AI_SECRET_DECRYPT_FAILED: Saved API Key could not be decrypted"); }
     return { baseUrl: settings.baseUrl, model: settings.model, apiKey };
+  }
+
+  async resolveActiveProvider(): Promise<{ provider: AiProviderId; settings: ResolvedProviderSettings } | null> {
+    await this.load();
+    if (this.settings.activeProvider) {
+      const settings = await this.resolveProvider(this.settings.activeProvider);
+      return settings ? { provider: this.settings.activeProvider, settings } : null;
+    }
+    if (!this.persisted && this.environmentFallback) return { provider: "openai", settings: this.environmentFallback };
+    return null;
   }
 }

@@ -3,15 +3,29 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig, type ServerConfig } from "../config.js";
 import { AppDatabase } from "../database.js";
+import type { SecretProtector } from "../security/secret-protector.js";
+import { WindowsDpapiSecretProtector } from "../security/windows-dpapi-secret-protector.js";
+import { AiSettingsStore } from "../settings/ai-settings-store.js";
 import { createRequestHandler } from "./routes.js";
 
 export type HttpApplication = { server: Server; database: AppDatabase; config: ServerConfig; close(): Promise<void> };
 
-export function createHttpServer(overrides: Partial<ServerConfig> = {}): HttpApplication {
+export function createHttpServer(
+  overrides: Partial<ServerConfig> = {},
+  dependencies: { secretProtector?: SecretProtector } = {}
+): HttpApplication {
   const config = { ...loadConfig(), ...overrides };
   const database = new AppDatabase(join(config.dataRoot, "app.sqlite"));
   database.recoverInterruptedJobs();
-  const handler = createRequestHandler(config, database);
+  const environmentFallback = config.aiBaseUrl && config.aiModel && config.aiApiKey
+    ? { baseUrl: config.aiBaseUrl, model: config.aiModel, apiKey: config.aiApiKey }
+    : undefined;
+  const settings = new AiSettingsStore(
+    join(config.dataRoot, "ai-settings.json"),
+    dependencies.secretProtector ?? new WindowsDpapiSecretProtector(),
+    environmentFallback
+  );
+  const handler = createRequestHandler(config, database, settings);
   const server = createServer((request, response) => { void handler(request, response); });
   return {
     server,

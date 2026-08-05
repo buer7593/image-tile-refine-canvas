@@ -1,15 +1,96 @@
 import { once } from "node:events";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHttpServer } from "../src/server/http/server.js";
+import type { SecretProtector } from "../src/server/security/secret-protector.js";
+
+class MemoryProtector implements SecretProtector {
+  async protect(value: string) { return `cipher:${Buffer.from(value, "utf8").toString("base64")}`; }
+  async unprotect(value: string) { return Buffer.from(value.replace(/^cipher:/, ""), "base64").toString("utf8"); }
+}
 
 const running: Array<{ close: () => Promise<void> }> = [];
 afterEach(async () => Promise.all(running.splice(0).map((item) => item.close())));
 
 describe("HTTP API", () => {
+  it("saves, activates and clears AI settings without exposing or testing the API key", async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), "tile-http-ai-"));
+    const app = createHttpServer(
+      { dataRoot, host: "127.0.0.1", port: 0 },
+      { secretProtector: new MemoryProtector() }
+    );
+    app.server.listen(0, "127.0.0.1");
+    await once(app.server, "listening");
+    running.push(app);
+    const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
+    const base = `http://127.0.0.1:${address.port}`;
+    const secret = "local-test-secret";
+
+    expect(await (await fetch(`${base}/api/settings/ai`)).json()).toMatchObject({
+      activeProvider: null,
+      providers: { openai: { configured: false, hasApiKey: false }, gemini: { configured: false, hasApiKey: false } }
+    });
+
+    const saved = await fetch(`${base}/api/settings/ai/providers/openai`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ baseUrl: "http://127.0.0.1:1", model: "image-1", apiKey: secret })
+    });
+    expect(saved.status).toBe(200);
+    const savedText = await saved.text();
+    expect(savedText).not.toContain(secret);
+    expect(savedText).not.toContain("cipher:");
+    expect(JSON.parse(savedText)).toMatchObject({ providers: { openai: { configured: true, hasApiKey: true, model: "image-1" } } });
+    expect(await readFile(join(dataRoot, "ai-settings.json"), "utf8")).not.toContain(secret);
+
+    const activated = await fetch(`${base}/api/settings/ai/active`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai" })
+    });
+    expect(activated.status).toBe(200);
+    expect(await activated.json()).toMatchObject({ activeProvider: "openai" });
+    expect(await (await fetch(`${base}/api/health`)).json()).toMatchObject({
+      ai: { configured: true, provider: "openai", model: "image-1" }
+    });
+
+    const cleared = await fetch(`${base}/api/settings/ai/providers/openai`, { method: "DELETE" });
+    expect(cleared.status).toBe(200);
+    expect(await cleared.json()).toMatchObject({ activeProvider: null, providers: { openai: { configured: false, hasApiKey: false } } });
+  });
+
+  it("rejects activating an unconfigured or unknown AI provider with stable statuses", async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), "tile-http-ai-errors-"));
+    const app = createHttpServer(
+      { dataRoot, host: "127.0.0.1", port: 0 },
+      { secretProtector: new MemoryProtector() }
+    );
+    app.server.listen(0, "127.0.0.1");
+    await once(app.server, "listening");
+    running.push(app);
+    const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
+    const base = `http://127.0.0.1:${address.port}`;
+
+    const inactive = await fetch(`${base}/api/settings/ai/active`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "gemini" })
+    });
+    expect(inactive.status).toBe(409);
+    expect(await inactive.json()).toMatchObject({ code: "AI_PROVIDER_NOT_CONFIGURED" });
+
+    const unknown = await fetch(`${base}/api/settings/ai/providers/unknown`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ baseUrl: "https://api.example.com", model: "image", apiKey: "do-not-store" })
+    });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toMatchObject({ code: "AI_PROVIDER_NOT_FOUND" });
+  });
+
   it("runs source upload, split, package, import, stitch, artifact and canvas flow", async () => {
     const dataRoot = await mkdtemp(join(tmpdir(), "tile-http-"));
     const clientRoot = await mkdtemp(join(tmpdir(), "tile-client-"));
