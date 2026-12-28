@@ -306,9 +306,19 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
     return node;
   };
 
+  const starting = new Map<string, { cancelled: boolean }>();
+  function cancelAi(node: GraphNode<AiNodeData>) {
+    const request = starting.get(node.id);
+    if (request) request.cancelled = true;
+    else if (node.data.batchId) void cancelBatch(node.data.batchId);
+  }
+
   const confirmAiRefine = async (nodeId: string) => {
     const node = findNode<AiNodeData>(nodeId, "ai-refine");
     if (!node.data.configured || !node.data.provider) throw new Error("请先配置 AI 接口");
+    if (starting.has(nodeId)) return;
+    const request = { cancelled: false };
+    starting.set(nodeId, request);
     try {
       const result = await api.createRefineBatch({
         canvasId,
@@ -320,9 +330,18 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
         wholeImageReference: node.data.wholeImageReference,
         confirmed: true
       });
+      if (!store.getState().nodes.some(item => item.id === nodeId)) {
+        await cancelBatch(result.batchId);
+        return;
+      }
       store.updateNode(nodeId, { data: { ...node.data, batchId: result.batchId, status: result.status } });
+      if (request.cancelled) {
+        await cancelBatch(result.batchId);
+        return;
+      }
       taskPanel.update({ batchId: result.batchId, taskId: node.data.taskId, status: result.status, progress: 0 });
     } catch (error) { showError(error); throw error; }
+    finally { starting.delete(nodeId); }
   };
 
   async function retryBatch(batchId: string, tileIds?: string[]) {
@@ -351,7 +370,7 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
       const model = active ? aiSettings.providers[active].model : "未配置模型";
       return addAiRefine(tileSetNodeId, { model, prompt: "", wholeImageReference: true });
     }
-    existing.forEach((node) => { if (node.data.batchId) void cancelBatch(node.data.batchId); });
+    existing.forEach(cancelAi);
     store.removeNodes(branchNodeIds(existing.map((node) => node.id)));
     setTileToggle(tileSetNodeId, "aiActive", false);
     store.select([tileSetNodeId]);
@@ -393,7 +412,7 @@ export function mountImageRefineCanvas(host: HTMLElement, options: {
         if (node.data.batchId) void retryBatch(node.data.batchId);
       } else if (action === "cancel-ai") {
         const node = findNode<AiNodeData>(nodeId, "ai-refine");
-        if (node.data.batchId) void cancelBatch(node.data.batchId);
+        cancelAi(node);
       } else if (action === "run-stitch" && payload && typeof payload === "object") {
         const node = findNode<OutputNodeData>(nodeId, "stitch-output");
         const choice = payload as { mode: "hard" | "feather"; format: "png" | "jpeg" | "webp" | "tiff" };

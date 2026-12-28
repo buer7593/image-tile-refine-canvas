@@ -118,6 +118,55 @@ export class AppDatabase {
     });
   }
 
+  startQueuedBatch(batchId: string): boolean {
+    return this.database.prepare("UPDATE refine_batches SET status='running',updated_at=? WHERE batch_id=? AND status='queued' AND EXISTS (SELECT 1 FROM refine_items WHERE batch_id=? AND status='queued')")
+      .run(new Date().toISOString(), batchId, batchId).changes === 1;
+  }
+
+  // Only the caller that still owns a queued tile may send a model request.
+  claimQueuedItem(item: RefineItemRecord): boolean {
+    return this.database.prepare("UPDATE refine_items SET status='running',error=NULL,artifact_id=NULL,updated_at=? WHERE item_id=? AND batch_id=? AND status='queued' AND EXISTS (SELECT 1 FROM refine_batches WHERE batch_id=? AND status='running')")
+      .run(new Date().toISOString(), item.itemId, item.batchId, item.batchId).changes === 1;
+  }
+
+  cancelQueuedItems(batchId: string): number {
+    return this.database.transaction(() => {
+      const changed = this.database.prepare("UPDATE refine_items SET status='cancelled',error=NULL,artifact_id=NULL,updated_at=? WHERE batch_id=? AND status='queued'")
+        .run(new Date().toISOString(), batchId).changes;
+      if (changed) this.updateBatchStatus(batchId, "cancelled");
+      return changed;
+    }).immediate();
+  }
+
+  retryItems(batchId: string, tileIds?: string[]): number {
+    return this.database.transaction(() => {
+      // A live batch owns its queue. Do not start a second worker pool.
+      if (this.getRefineBatch(batchId)?.status === "running" ||
+          this.database.prepare("SELECT 1 FROM refine_items WHERE batch_id=? AND status='running' LIMIT 1").get(batchId)) return 0;
+      const selected = tileIds ? new Set(tileIds) : undefined;
+      const update = this.database.prepare("UPDATE refine_items SET status='queued',error=NULL,artifact_id=NULL,updated_at=? WHERE item_id=? AND status IN ('failed','needs_review')");
+      const at = new Date().toISOString();
+      let count = 0;
+      for (const item of this.listRefineItems(batchId)) {
+        if ((!selected || selected.has(item.tileId)) && (item.status === "failed" || item.status === "needs_review")) {
+          count += update.run(at, item.itemId).changes;
+        }
+      }
+      if (count) this.updateBatchStatus(batchId, "queued");
+      return count;
+    }).immediate();
+  }
+
+  finishRefineBatch(batchId: string): void {
+    this.database.transaction(() => {
+      const states = new Set(this.listRefineItems(batchId).map(item => item.status));
+      if (states.has("queued") || states.has("running")) return;
+      const status = states.has("cancelled") ? "cancelled"
+        : states.has("failed") || states.has("needs_review") ? "needs_review" : "completed";
+      this.updateBatchStatus(batchId, status);
+    }).immediate();
+  }
+
   updateRefineItem(batchId: string, tileId: string, status: RefineItemStatus, error?: string, artifactId?: string): void {
     this.database.prepare("UPDATE refine_items SET status=?,error=?,artifact_id=?,updated_at=? WHERE batch_id=? AND tile_id=?")
       .run(status, error ?? null, artifactId ?? null, new Date().toISOString(), batchId, tileId);

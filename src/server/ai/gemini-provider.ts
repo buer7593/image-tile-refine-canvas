@@ -70,6 +70,7 @@ export class GeminiProvider implements RefineProvider {
     }
 
     let response: Response;
+    input.beforeRequest?.();
     try {
       response = await fetch(generateContentEndpoint(this.config.baseUrl, input.model), {
         method: "POST",

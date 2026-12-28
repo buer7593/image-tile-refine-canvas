@@ -42,6 +42,7 @@ export class OpenAICompatibleProvider implements RefineProvider {
       form.append("image", new Blob([referenceBytes], { type: mimeType(input.fullReferencePath) }), basename(input.fullReferencePath));
     }
     let response: Response;
+    input.beforeRequest?.();
     try {
       response = await fetch(editsEndpoint(this.config.baseUrl), {
         method: "POST",

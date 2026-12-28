@@ -97,7 +97,7 @@ class MemoryApi implements ApiClient {
     return { batchId: "batch-1", status: "queued" };
   }
   async retryRefineBatch() { return { batchId: "batch-1", status: "queued" }; }
-  async cancelRefineBatch() { return { batchId: "batch-1", status: "cancelled" }; }
+  async cancelRefineBatch(_id: string) { return { batchId: "batch-1", status: "cancelled" }; }
   async loadCanvas() { return this.canvas; }
   async saveCanvas() { return { saved: true }; }
   subscribeJobs() { return () => undefined; }
@@ -289,6 +289,28 @@ describe("complete frontend state flow", () => {
     host.querySelector<HTMLButtonElement>('[data-action="add-external"]')?.click();
     expect(app.store.getState().nodes.filter((node) => node.type === "external-roundtrip")).toHaveLength(0);
     expect(host.querySelector('[data-action="add-external"]')?.textContent).toBe("外部处理");
+    app.unmount();
+  });
+
+  it("forwards cancellation when the AI node is removed before the batch id arrives", async () => {
+    const api = new MemoryApi();
+    const host = document.createElement("div");
+    const app = mountImageRefineCanvas(host, { api });
+    const source = await app.addSource(new File(["image"], "image.png"));
+    const tiles = await app.splitSource(source.id, {
+      mode: "grid", rows: 1, columns: 2, verticalLines: [0.5], horizontalLines: [], overlap: { unit: "pixels", value: 0 }
+    });
+    const ai = app.addAiRefine(tiles.id, { model: "mock", prompt: "detail", wholeImageReference: true });
+    const sent: string[] = [];
+    api.cancelRefineBatch = async (id: string) => {
+      sent.push(id);
+      return { batchId: id, status: "cancelled" };
+    };
+    const pending = app.confirmAiRefine(ai.id);
+    host.querySelector<HTMLButtonElement>('[data-action="add-ai"]')!.click();
+    await pending;
+    expect(sent).toEqual(["batch-1"]);
+    expect(app.store.getState().nodes.some(node => node.id === ai.id)).toBe(false);
     app.unmount();
   });
 

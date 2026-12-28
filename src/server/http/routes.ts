@@ -20,7 +20,7 @@ import { exportTaskPackage } from "../packages/package-service.js";
 import { safeChild, taskDir } from "../workspace.js";
 import { AiSettingsStore } from "../settings/ai-settings-store.js";
 
-const TOOL_VERSION = "0.1.5";
+const TOOL_VERSION = "0.1.6";
 
 class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) { super(message); }
@@ -143,7 +143,7 @@ export function createRequestHandler(
     const task = database.getSplitTask(batch.taskId);
     if (!task) throw new ApiError(404, "TASK_NOT_FOUND", "Split task was not found");
     const provider = await createProvider(batch.provider, settings);
-    return new JobRunner(database, async (item, signal) => {
+    return new JobRunner(database, async (item, signal, beforeRequest) => {
       const tile = task.manifest.tiles.find((candidate) => candidate.tileId === item.tileId);
       if (!tile) throw new Error("TILE_NOT_FOUND");
       const output = await provider.refine({
@@ -151,12 +151,13 @@ export function createRequestHandler(
         ...(batch.fullReference ? { fullReferencePath: safeChild(task.taskDirectory, "00_整图参考.png") } : {}),
         prompt: batch.prompt,
         model: batch.model,
+        beforeRequest,
         signal
       });
       const refinedDirectory = safeChild(task.taskDirectory, "refined");
       await mkdir(refinedDirectory, { recursive: true });
       await writeFile(safeChild(refinedDirectory, `${tile.tileId}.img`), output.bytes);
-    }, 2);
+    }, 2, "request");
   }
 
   return async (request, response) => {

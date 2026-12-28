@@ -100,6 +100,67 @@ describe("HTTP API", () => {
     expect(await unknown.json()).toMatchObject({ code: "AI_PROVIDER_NOT_FOUND" });
   });
 
+  it.each(["gemini", "openai"] as const)("cancelling a live %s batch sends no further upstream requests", async (provider) => {
+    const png = await sharp({ create: { width: 100, height: 50, channels: 4, background: "#cceeff" } }).png().toBuffer();
+    const data = png.toString("base64");
+    const reply = provider === "gemini"
+      ? { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data } }] } }] }
+      : { data: [{ b64_json: data }] };
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const upstream = createServer(async (req, res) => {
+      req.resume();
+      calls++;
+      await gate;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(reply));
+    });
+    upstream.listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    running.push({ close: () => new Promise(resolve => upstream.close(() => resolve())) });
+    const address = upstream.address();
+    if (!address || typeof address === "string") throw new Error("upstream not bound");
+    const dataRoot = await mkdtemp(join(tmpdir(), "tile-http-cancel-"));
+    const app = createHttpServer({ dataRoot, host: "127.0.0.1", port: 0 }, { secretProtector: new MemoryProtector() });
+    app.server.listen(0, "127.0.0.1");
+    await once(app.server, "listening");
+    running.push(app);
+    const local = app.server.address();
+    if (!local || typeof local === "string") throw new Error("server not bound");
+    const base = `http://127.0.0.1:${local.port}`;
+    const post = async (path: string, value: object, method = "POST") => {
+      const response = await fetch(base + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
+      expect(response.ok).toBe(true);
+      return response.json();
+    };
+    try {
+      await post("/api/settings/ai/providers/" + provider, { baseUrl: "http://127.0.0.1:" + address.port, model: "mock", apiKey: "test-only" }, "PUT");
+      await post("/api/settings/ai/active", { provider }, "PUT");
+      const upload = new FormData();
+      upload.set("file", new Blob([png], { type: "image/png" }), "source.png");
+      const source = await (await fetch(base + "/api/sources", { method: "POST", body: upload })).json() as {source:{sourceId:string}};
+      const split = await post("/api/splits", { sourceId: source.source.sourceId,
+        spec: { mode: "grid", rows: 5, columns: 10, verticalLines: [], horizontalLines: [], overlap: {unit:"pixels",value:0} }
+      }) as {task:{taskId:string}};
+      const created = await post("/api/refine-batches", {canvasId:"c", taskId:split.task.taskId,
+        idempotencyKey:"cancel", provider, model:"mock", prompt:"local test", fullReference:true}) as {batch:{batchId:string}};
+      const id = created.batch.batchId;
+      await waitFor(() => calls >= 2);
+      expect(calls).toBe(2);
+      const cancelPath = "/api/refine-batches/" + id + "/cancel";
+      expect(await post(cancelPath, {})).toMatchObject({batch:{cancelled:48}});
+      expect(await post(cancelPath, {})).toMatchObject({batch:{cancelled:0}});
+      release();
+      await waitFor(() => !app.database.listRefineItems(id).some(row => row.status === "running"));
+      const items = app.database.listRefineItems(id);
+      expect(items.filter(item => item.status === "completed")).toHaveLength(2);
+      expect(items.filter(item => item.status === "cancelled")).toHaveLength(48);
+      expect(app.database.getRefineBatch(id)?.status).toBe("cancelled");
+      expect(calls).toBe(2);
+    } finally { release(); }
+  }, 15000);
+
   it("keeps a refine batch on its original provider after the default changes", async () => {
     let geminiRequests = 0;
     let openaiRequests = 0;
@@ -170,7 +231,7 @@ describe("HTTP API", () => {
     running.push(app);
     const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
     const base = `http://127.0.0.1:${address.port}`;
-    expect(await (await fetch(`${base}/api/health`)).json()).toMatchObject({ ok: true, version: "0.1.5" });
+    expect(await (await fetch(`${base}/api/health`)).json()).toMatchObject({ ok: true, version: "0.1.6" });
     expect(await (await fetch(base)).text()).toContain("图片分块 AI 细化自由画布");
 
     const png = await sharp({ create: { width: 5, height: 4, channels: 4, background: "#44aa66" } }).png().toBuffer();

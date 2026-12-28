@@ -4,6 +4,7 @@ export type RefineInput = {
   prompt: string;
   model: string;
   signal: AbortSignal;
+  beforeRequest?: () => void;
 };
 
 export type RefineOutput = { bytes: Uint8Array; mimeType: string; requestId?: string };
