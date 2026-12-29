@@ -14,8 +14,9 @@ describe("Windows DPAPI secret protector", () => {
   it.runIf(process.platform === "win32")("returns a stable safe error for invalid ciphertext", async () => {
     const protector = new WindowsDpapiSecretProtector();
     const invalid = "not-valid-dpapi-cipher";
-    await expect(protector.unprotect(invalid)).rejects.toThrow(/AI_SECRET_DECRYPT_FAILED/);
-    try { await protector.unprotect(invalid); }
-    catch (error) { expect(String(error)).not.toContain(invalid); }
+    const attempt = protector.unprotect(invalid);
+    await expect(attempt).rejects.toThrow(/AI_SECRET_DECRYPT_FAILED/);
+    const error: unknown = await attempt.catch((reason: unknown) => reason);
+    expect(String(error)).not.toContain(invalid);
   });
 });
