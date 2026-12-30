@@ -32,4 +32,11 @@ if (-not $NoBrowser) {
 
 Write-Host "图片分块 AI 细化自由画布：http://localhost:$Port"
 Write-Host "运行数据：$env:IMAGE_REFINE_DATA_ROOT"
-& $nodePath $serverEntry
+# 网页服务从当前目录定位 dist/client，允许从快捷方式或其他目录启动。
+Push-Location -LiteralPath $projectRoot
+try {
+    & $nodePath $serverEntry
+}
+finally {
+    Pop-Location
+}

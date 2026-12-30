@@ -8,7 +8,9 @@ $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $releaseRoot = Join-Path $projectRoot 'release'
 $stagingRoot = Join-Path $releaseRoot 'staging'
 $packageRoot = Join-Path $stagingRoot '图片分块AI细化自由画布'
-$zipPath = Join-Path $releaseRoot '图片分块AI细化自由画布_部署包_20260805.zip'
+$version = (Get-Content -LiteralPath (Join-Path $projectRoot 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw '发布版本号无效。' }
+$zipPath = Join-Path $releaseRoot "image-tile-refine-canvas-windows-x64-v$version.zip"
 
 function Assert-ChildPath {
     param([string]$Root, [string]$Path)
