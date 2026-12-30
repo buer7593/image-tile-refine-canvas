@@ -1,4 +1,5 @@
 import type { Rect, SplitManifest, SplitSpec, TileRecord } from "./contracts.js";
+import { MAX_OVERLAP_PERCENT } from "./split-geometry.js";
 
 function fail(message: string): never {
   throw new Error(message);
@@ -45,7 +46,7 @@ export function normalizeSplitSpec(input: SplitSpec): SplitSpec {
     return fail("overlap unit must be percent or pixels");
   }
   const overlapValue = finiteNumber(input.overlap.value, "overlap value");
-  if (overlapValue < 0 || (input.overlap.unit === "percent" && overlapValue > 49)) {
+  if (overlapValue < 0 || (input.overlap.unit === "percent" && overlapValue > MAX_OVERLAP_PERCENT)) {
     return fail("overlap value is outside the supported range");
   }
 

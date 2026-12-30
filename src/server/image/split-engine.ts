@@ -1,15 +1,6 @@
 import type { Rect, SplitSpec, TileRecord } from "../../shared/contracts.js";
+import { gridBoundaries } from "../../shared/split-geometry.js";
 import { normalizeSplitSpec } from "../../shared/validation.js";
-
-function gridBoundaries(length: number, count: number): number[] {
-  const quotient = Math.floor(length / count);
-  const remainder = length % count;
-  const boundaries = [0];
-  for (let index = 0; index < count; index += 1) {
-    boundaries.push(boundaries[index]! + quotient + (index < remainder ? 1 : 0));
-  }
-  return boundaries;
-}
 
 function manualBoundaries(length: number, lines: number[]): number[] {
   const inner = [...new Set(lines.map((line) => Math.round(line * length)))]

@@ -31,9 +31,9 @@ describe("HTTP API", () => {
       { dataRoot, host: "127.0.0.1", port: 0 },
       { secretProtector: new MemoryProtector() }
     );
+    running.push(app);
     app.server.listen(0, "127.0.0.1");
     await once(app.server, "listening");
-    running.push(app);
     const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
     const base = `http://127.0.0.1:${address.port}`;
     const secret = "local-test-secret";
@@ -77,9 +77,9 @@ describe("HTTP API", () => {
       { dataRoot, host: "127.0.0.1", port: 0 },
       { secretProtector: new MemoryProtector() }
     );
+    running.push(app);
     app.server.listen(0, "127.0.0.1");
     await once(app.server, "listening");
-    running.push(app);
     const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
     const base = `http://127.0.0.1:${address.port}`;
 
@@ -116,16 +116,16 @@ describe("HTTP API", () => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(reply));
     });
+    running.push({ close: () => new Promise(resolve => upstream.close(() => resolve())) });
     upstream.listen(0, "127.0.0.1");
     await once(upstream, "listening");
-    running.push({ close: () => new Promise(resolve => upstream.close(() => resolve())) });
     const address = upstream.address();
     if (!address || typeof address === "string") throw new Error("upstream not bound");
     const dataRoot = await mkdtemp(join(tmpdir(), "tile-http-cancel-"));
     const app = createHttpServer({ dataRoot, host: "127.0.0.1", port: 0 }, { secretProtector: new MemoryProtector() });
+    running.push(app);
     app.server.listen(0, "127.0.0.1");
     await once(app.server, "listening");
-    running.push(app);
     const local = app.server.address();
     if (!local || typeof local === "string") throw new Error("server not bound");
     const base = `http://127.0.0.1:${local.port}`;
@@ -174,16 +174,18 @@ describe("HTTP API", () => {
       response.statusCode = 500;
       response.end("unexpected provider drift");
     });
-    gemini.listen(0, "127.0.0.1"); openai.listen(0, "127.0.0.1");
-    await Promise.all([once(gemini, "listening"), once(openai, "listening")]);
     running.push({ close: () => new Promise((resolve) => gemini.close(() => resolve())) });
     running.push({ close: () => new Promise((resolve) => openai.close(() => resolve())) });
+    gemini.listen(0, "127.0.0.1"); openai.listen(0, "127.0.0.1");
+    await Promise.all([once(gemini, "listening"), once(openai, "listening")]);
     const geminiAddress = gemini.address(); const openaiAddress = openai.address();
     if (!geminiAddress || typeof geminiAddress === "string" || !openaiAddress || typeof openaiAddress === "string") throw new Error("provider mock failed");
 
     const dataRoot = await mkdtemp(join(tmpdir(), "tile-http-provider-pin-"));
     const app = createHttpServer({ dataRoot, host: "127.0.0.1", port: 0 }, { secretProtector: new MemoryProtector() });
-    app.server.listen(0, "127.0.0.1"); await once(app.server, "listening"); running.push(app);
+    running.push(app);
+    app.server.listen(0, "127.0.0.1");
+    await once(app.server, "listening");
     const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
     const base = `http://127.0.0.1:${address.port}`;
 
@@ -226,9 +228,9 @@ describe("HTTP API", () => {
     const clientRoot = await mkdtemp(join(tmpdir(), "tile-client-"));
     await writeFile(join(clientRoot, "index.html"), "<!doctype html><title>图片分块 AI 细化自由画布</title>", "utf8");
     const app = createHttpServer({ dataRoot, clientRoot, host: "127.0.0.1", port: 0 });
+    running.push(app);
     app.server.listen(0, "127.0.0.1");
     await once(app.server, "listening");
-    running.push(app);
     const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
     const base = `http://127.0.0.1:${address.port}`;
     expect(await (await fetch(`${base}/api/health`)).json()).toMatchObject({ ok: true, version: "0.1.6" });
@@ -274,7 +276,9 @@ describe("HTTP API", () => {
   it("returns stable safe errors and refuses AI batches without server configuration", async () => {
     const dataRoot = await mkdtemp(join(tmpdir(), "tile-http-"));
     const app = createHttpServer({ dataRoot, host: "127.0.0.1", port: 0 });
-    app.server.listen(0, "127.0.0.1"); await once(app.server, "listening"); running.push(app);
+    running.push(app);
+    app.server.listen(0, "127.0.0.1");
+    await once(app.server, "listening");
     const address = app.server.address(); if (!address || typeof address === "string") throw new Error("server failed");
     const base = `http://127.0.0.1:${address.port}`;
     const response = await fetch(`${base}/api/refine-batches`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ canvasId: "c", taskId: "t", prompt: "p", idempotencyKey: "k" }) });

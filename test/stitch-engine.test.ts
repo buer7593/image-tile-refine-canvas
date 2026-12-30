@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -49,6 +49,8 @@ describe("stitch engine", () => {
     const result = await stitchTiles(manifest(1), [{ tileId: "left", path: left }, { tileId: "right", path: right }], { mode: "feather", format: "webp", outputPath: join(directory, "result.webp") });
     expect(result.hardPreviewPath).toBeTruthy();
     expect(result.featherPreviewPath).toBeTruthy();
-    expect((await sharp(result.outputPath).metadata()).format).toBe("webp");
+    // Decode from bytes so the Windows fixture can be removed when this suite ends.
+    const encoded = await readFile(result.outputPath);
+    expect((await sharp(encoded).metadata()).format).toBe("webp");
   });
 });

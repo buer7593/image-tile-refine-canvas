@@ -1,4 +1,5 @@
 import type { Rect, SplitSpec } from "../../shared/contracts.js";
+import { gridBoundaries, MAX_OVERLAP_PERCENT } from "../../shared/split-geometry.js";
 
 export type SplitPreset = "2-vertical" | "2-horizontal" | "4" | "9";
 export type LineOrientation = "vertical" | "horizontal";
@@ -7,7 +8,11 @@ type EditableLine = { id: string; orientation: LineOrientation; position: number
 type Snapshot = { mode: SplitSpec["mode"]; rows?: number | undefined; columns?: number | undefined; lines: EditableLine[]; overlap: SplitSpec["overlap"] };
 
 const clampLine = (value: number) => Math.max(0.01, Math.min(0.99, value));
-const evenlySpaced = (count: number) => Array.from({ length: Math.max(0, count - 1) }, (_, index) => (index + 1) / count);
+const gridLines = (size: number, count: number) =>
+  gridBoundaries(size, count).slice(1, -1).map((offset) => offset / size);
+const EDITOR_GRID_LIMIT = 20;
+const gridCount = (value: number, size: number) =>
+  Math.min(EDITOR_GRID_LIMIT, size, Math.max(1, Number.isFinite(value) ? Math.round(value) : 1));
 
 export class SplitEditorModel {
   readonly width: number;
@@ -50,8 +55,8 @@ export class SplitEditorModel {
 
   private buildGridLines(rows: number, columns: number) {
     return [
-      ...evenlySpaced(columns).map((position) => ({ id: `line-${++this.sequence}`, orientation: "vertical" as const, position })),
-      ...evenlySpaced(rows).map((position) => ({ id: `line-${++this.sequence}`, orientation: "horizontal" as const, position }))
+      ...gridLines(this.width, columns).map((position) => ({ id: `line-${++this.sequence}`, orientation: "vertical" as const, position })),
+      ...gridLines(this.height, rows).map((position) => ({ id: `line-${++this.sequence}`, orientation: "horizontal" as const, position }))
     ];
   }
 
@@ -68,8 +73,8 @@ export class SplitEditorModel {
   }
 
   setGrid(rows: number, columns: number) {
-    const safeRows = Math.min(20, Math.max(1, Math.round(rows)));
-    const safeColumns = Math.min(20, Math.max(1, Math.round(columns)));
+    const safeRows = gridCount(rows, this.height);
+    const safeColumns = gridCount(columns, this.width);
     this.save();
     this.state = { ...this.state, mode: "grid", rows: safeRows, columns: safeColumns, lines: this.buildGridLines(safeRows, safeColumns) };
     this.emit();
@@ -107,16 +112,21 @@ export class SplitEditorModel {
     return true;
   }
 
+  overlapLimit(unit: SplitSpec["overlap"]["unit"]) {
+    return unit === "percent" ? MAX_OVERLAP_PERCENT : Math.max(this.width, this.height);
+  }
+
   setOverlap(unit: SplitSpec["overlap"]["unit"], value: number) {
     this.save();
-    const maximum = unit === "percent" ? 50 : Math.max(this.width, this.height);
-    this.state = { ...this.state, overlap: { unit, value: Math.min(maximum, Math.max(0, value)) } };
+    const bounded = Number.isFinite(value) ? Math.min(this.overlapLimit(unit), Math.max(0, value)) : 0;
+    this.state = { ...this.state, overlap: { unit, value: bounded } };
     this.emit();
   }
 
   rectangles(): Rect[] {
-    const xs = [0, ...this.spec.verticalLines.map((value) => Math.round(value * this.width)), this.width];
-    const ys = [0, ...this.spec.horizontalLines.map((value) => Math.round(value * this.height)), this.height];
+    const { verticalLines, horizontalLines } = this.spec;
+    const xs = [0, ...verticalLines.map((value) => Math.round(value * this.width)), this.width];
+    const ys = [0, ...horizontalLines.map((value) => Math.round(value * this.height)), this.height];
     const rectangles: Rect[] = [];
     for (let row = 0; row < ys.length - 1; row += 1) {
       for (let column = 0; column < xs.length - 1; column += 1) {
@@ -179,18 +189,36 @@ export function mountSplitEditor(host: HTMLElement, options: {
     </div>
     <div class="split-preview" tabindex="0" aria-label="分割线编辑区"></div>
     <div class="overlap-row">
-      <label>重叠 <input data-overlap-value type="number" min="0" value="10"></label>
+      <label>重叠 <input data-overlap-value type="number" min="0" step="any" value="10"></label>
       <select data-overlap-unit aria-label="重叠单位"><option value="percent">%</option><option value="pixels">px</option></select>
     </div>
+    <div class="overlap-hint" data-overlap-hint role="status" hidden></div>
     <div class="split-sizes" aria-live="polite"></div>`;
   host.replaceChildren(root);
   const preview = root.querySelector<HTMLElement>(".split-preview");
   const sizes = root.querySelector<HTMLElement>(".split-sizes");
   if (preview) preview.style.aspectRatio = `${Math.max(1, options.width)} / ${Math.max(1, options.height)}`;
+  const rowsInput = root.querySelector<HTMLInputElement>('[data-grid="rows"]')!;
+  const columnsInput = root.querySelector<HTMLInputElement>('[data-grid="columns"]')!;
+  const overlapInput = root.querySelector<HTMLInputElement>("[data-overlap-value]")!;
+  const overlapUnit = root.querySelector<HTMLSelectElement>("[data-overlap-unit]")!;
+  const overlapHint = root.querySelector<HTMLElement>("[data-overlap-hint]")!;
+  rowsInput.max = String(Math.min(EDITOR_GRID_LIMIT, model.height));
+  columnsInput.max = String(Math.min(EDITOR_GRID_LIMIT, model.width));
   let selectedLine: string | null = null;
 
   const render = () => {
     if (!preview || !sizes) return;
+    const { mode, rows, columns, overlap } = model.spec;
+    if (mode === "grid") {
+      rowsInput.value = String(rows);
+      columnsInput.value = String(columns);
+    }
+    overlapUnit.value = overlap.unit;
+    overlapInput.max = String(model.overlapLimit(overlap.unit));
+    overlapInput.value = String(overlap.value);
+    overlapHint.hidden = true;
+    overlapHint.textContent = "";
     preview.replaceChildren();
     if (options.previewUrl) {
       const image = document.createElement("img");
@@ -215,16 +243,9 @@ export function mountSplitEditor(host: HTMLElement, options: {
 
   root.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((button) => button.addEventListener("click", () => {
     model.applyPreset(button.dataset.preset as SplitPreset);
-    const spec = model.spec;
-    const rowInput = root.querySelector<HTMLInputElement>('[data-grid="rows"]');
-    const columnInput = root.querySelector<HTMLInputElement>('[data-grid="columns"]');
-    if (rowInput) rowInput.value = String(spec.rows ?? 1);
-    if (columnInput) columnInput.value = String(spec.columns ?? 1);
   }));
   const updateGrid = () => {
-    const rows = Number(root.querySelector<HTMLInputElement>('[data-grid="rows"]')?.value ?? 1);
-    const columns = Number(root.querySelector<HTMLInputElement>('[data-grid="columns"]')?.value ?? 1);
-    model.setGrid(rows, columns);
+    model.setGrid(Number(rowsInput.value), Number(columnsInput.value));
   };
   root.querySelectorAll<HTMLInputElement>("[data-grid]").forEach((input) => input.addEventListener("change", updateGrid));
   root.querySelector<HTMLButtonElement>('[data-action="manual"]')?.addEventListener("click", () => model.setManual());
@@ -232,12 +253,18 @@ export function mountSplitEditor(host: HTMLElement, options: {
     selectedLine = model.addLine(button.dataset.add as LineOrientation, 0.5);
   }));
   const setOverlap = () => {
-    const unit = root.querySelector<HTMLSelectElement>("[data-overlap-unit]")?.value as SplitSpec["overlap"]["unit"];
-    const value = Number(root.querySelector<HTMLInputElement>("[data-overlap-value]")?.value ?? 0);
+    const unit = overlapUnit.value === "pixels" ? "pixels" : "percent";
+    const value = Number(overlapInput.value);
     model.setOverlap(unit, value);
+    const applied = model.spec.overlap.value;
+    if (value !== applied) {
+      const suffix = unit === "percent" ? "%" : " px";
+      overlapHint.textContent = "重叠范围为 0–" + model.overlapLimit(unit) + suffix + "，已调整为 " + applied + suffix + "。";
+      overlapHint.hidden = false;
+    }
   };
-  root.querySelector("[data-overlap-unit]")?.addEventListener("change", setOverlap);
-  root.querySelector("[data-overlap-value]")?.addEventListener("change", setOverlap);
+  overlapUnit.addEventListener("change", setOverlap);
+  overlapInput.addEventListener("change", setOverlap);
   preview?.addEventListener("pointerdown", (event) => {
     const lineElement = (event.target as Element).closest<HTMLElement>("[data-line-id]");
     if (!lineElement) return;
